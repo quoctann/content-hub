@@ -2,8 +2,10 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/quoctann/content-hub/internal/domain"
 )
@@ -38,38 +40,37 @@ func (r *accountRepo) Create(ctx context.Context, acc *domain.Account) error {
 	return tx.Commit(ctx)
 }
 
-func (r *accountRepo) GetByID(ctx context.Context, id int64) (*domain.Account, error) {
-	query := `
-		SELECT id, username, password_hash, role, is_active, created_at, updated_at
-		FROM account
-		WHERE id = $1
-	`
-	var account domain.Account
-	err := r.db.QueryRow(ctx, query, id).Scan(
-		&account.ID, &account.Username, &account.PasswordHash,
-		&account.Role, &account.IsActive, &account.CreatedAt, &account.UpdatedAt,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get account: %w", err)
-	}
-	return &account, nil
-}
+const accountColumns = "id, username, password_hash, role, is_active, created_at, updated_at"
 
-func (r *accountRepo) GetByUsername(ctx context.Context, username string) (*domain.Account, error) {
-	query := `
-		SELECT id, username, password_hash, role, is_active, created_at, updated_at
-		FROM account
-		WHERE username = $1
-	`
+func scanAccount(row pgx.Row) (*domain.Account, error) {
 	var acc domain.Account
-	err := r.db.QueryRow(ctx, query, username).Scan(
+	err := row.Scan(
 		&acc.ID, &acc.Username, &acc.PasswordHash,
 		&acc.Role, &acc.IsActive, &acc.CreatedAt, &acc.UpdatedAt,
 	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, domain.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &acc, nil
+}
+
+func (r *accountRepo) GetByID(ctx context.Context, id int64) (*domain.Account, error) {
+	acc, err := scanAccount(r.db.QueryRow(ctx, "SELECT "+accountColumns+" FROM account WHERE id = $1", id))
+	if err != nil {
+		return nil, fmt.Errorf("failed to get account: %w", err)
+	}
+	return acc, nil
+}
+
+func (r *accountRepo) GetByUsername(ctx context.Context, username string) (*domain.Account, error) {
+	acc, err := scanAccount(r.db.QueryRow(ctx, "SELECT "+accountColumns+" FROM account WHERE username = $1", username))
 	if err != nil {
 		return nil, fmt.Errorf("failed to get account by username: %w", err)
 	}
-	return &acc, nil
+	return acc, nil
 }
 
 func (r *accountRepo) Update(ctx context.Context, acc *domain.Account) error {

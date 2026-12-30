@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/quoctann/content-hub/internal/domain"
@@ -31,25 +32,36 @@ func (u *accountUsecase) Login(ctx context.Context, username, password string) (
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
-	acc, err := u.repo.GetByUsername(ctx, username)
+	acc, err := requireActive(u.repo.GetByUsername(ctx, username))
 	if err != nil {
 		return nil, err
 	}
 
-	if !acc.IsActive {
-		return nil, ErrUnauthorized
-	}
-
 	if err := bcrypt.CompareHashAndPassword([]byte(acc.PasswordHash), []byte(password)); err != nil {
-		return nil, ErrUnauthorized
+		return nil, domain.ErrUnauthorized
 	}
 
 	return acc, nil
 }
 
-func (u *accountUsecase) GetByID(ctx context.Context, id int64) (*domain.Account, error) {
+func (u *accountUsecase) GetActive(ctx context.Context, id int64) (*domain.Account, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
-	return u.repo.GetByID(ctx, id)
+	return requireActive(u.repo.GetByID(ctx, id))
+}
+
+// requireActive turns a missing or locked account into ErrUnauthorized and
+// passes other errors through, so an outage is not reported as bad credentials.
+func requireActive(acc *domain.Account, err error) (*domain.Account, error) {
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil, domain.ErrUnauthorized
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !acc.IsActive {
+		return nil, domain.ErrUnauthorized
+	}
+	return acc, nil
 }

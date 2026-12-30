@@ -24,6 +24,9 @@ type AccountRepository interface {
 }
 
 type AccountUsecase interface {
+	// Login returns ErrUnauthorized for an unknown user, a wrong password or a
+	// locked account.
 	Login(ctx context.Context, username, password string) (*Account, error)
-	GetByID(ctx context.Context, id int64) (*Account, error)
+	// GetActive returns ErrUnauthorized if the account is gone or locked.
+	GetActive(ctx context.Context, id int64) (*Account, error)
 }

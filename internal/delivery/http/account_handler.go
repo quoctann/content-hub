@@ -3,6 +3,7 @@ package http
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -34,13 +35,16 @@ type RefreshResponse struct {
 	ExpiresIn int64  `json:"expires_in"`
 }
 
-func NewAccountHandler(r server.RouterGroup, au domain.AccountUsecase, cfg *config.Config, l logger.ILogger) {
+// NewAccountHandler registers the account routes. Only login goes on the
+// loginGroup, whose rate limit guards against password guessing; refresh and
+// logout must keep working when that limit is used up.
+func NewAccountHandler(r, loginGroup server.RouterGroup, au domain.AccountUsecase, cfg *config.Config, l logger.ILogger) {
 	handler := &AccountHandler{
 		AUsecase: au,
 		Config:   cfg,
 		Logger:   l,
 	}
-	r.POST("/account/login", handler.Login)
+	loginGroup.POST("/account/login", handler.Login)
 	r.POST("/account/refresh", handler.Refresh)
 	r.POST("/account/logout", handler.Logout)
 }
@@ -66,8 +70,13 @@ func (h *AccountHandler) Login(c server.Context) {
 
 	account, err := h.AUsecase.Login(c.Request().Context(), req.Username, req.Password)
 	if err != nil {
-		h.Logger.Warn(c.Request().Context(), "failed login attempt", logger.String("username", req.Username), logger.Error(err))
-		c.JSON(http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
+		if errors.Is(err, domain.ErrUnauthorized) {
+			h.Logger.Warn(c.Request().Context(), "failed login attempt", logger.String("username", req.Username), logger.Error(err))
+			c.JSON(http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
+			return
+		}
+		h.Logger.Error(c.Request().Context(), "failed to log in", logger.Error(err))
+		c.JSON(http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 		return
 	}
 
@@ -147,15 +156,31 @@ func (h *AccountHandler) Refresh(c server.Context) {
 		return
 	}
 
-	userID, _ := strconv.ParseInt(claims.Subject, 10, 64)
+	userID, err := strconv.ParseInt(claims.Subject, 10, 64)
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, map[string]string{"error": "invalid refresh token"})
+		return
+	}
+
+	// The token outlives changes to the account, so check its current state.
+	account, err := h.AUsecase.GetActive(c.Request().Context(), userID)
+	if err != nil {
+		if errors.Is(err, domain.ErrUnauthorized) {
+			c.JSON(http.StatusUnauthorized, map[string]string{"error": "invalid refresh token"})
+			return
+		}
+		h.Logger.Error(c.Request().Context(), "failed to load account for refresh", logger.Error(err))
+		c.JSON(http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+		return
+	}
 
 	token, err := middleware.GenerateToken(
 		h.Config.Security.JWTSecret,
 		h.Config.Security.JWTExpiry,
 		"content-hub",
-		claims.Role,
+		account.Role,
 		"access",
-		userID,
+		account.ID,
 	)
 	if err != nil {
 		h.Logger.Error(c.Request().Context(), "failed to generate token", logger.Error(err))
