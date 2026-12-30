@@ -2,21 +2,22 @@ package http
 
 import (
 	"cmp"
-	"github.com/gin-gonic/gin"
+	"log/slog"
 	"net/http"
 
+	"github.com/gin-gonic/gin"
+
 	"github.com/quoctann/content-hub/internal/domain"
-	"github.com/quoctann/content-hub/pkg/logger"
 )
 
 type ContentHandler struct {
 	CUsecase domain.ContentUsecase
-	Logger   logger.ILogger
+	Logger   *slog.Logger
 }
 
 // NewContentHandler registers the public, read-only content routes.
 // Writes are only exposed through NewAdminContentHandler (JWT + CSRF).
-func NewContentHandler(r gin.IRouter, us domain.ContentUsecase, l logger.ILogger) {
+func NewContentHandler(r gin.IRouter, us domain.ContentUsecase, l *slog.Logger) {
 	handler := &ContentHandler{
 		CUsecase: us,
 		Logger:   l,
@@ -24,7 +25,7 @@ func NewContentHandler(r gin.IRouter, us domain.ContentUsecase, l logger.ILogger
 	r.GET("/contents", handler.Search)
 }
 
-func NewAdminContentHandler(r gin.IRouter, us domain.ContentUsecase, l logger.ILogger) {
+func NewAdminContentHandler(r gin.IRouter, us domain.ContentUsecase, l *slog.Logger) {
 	handler := &ContentHandler{
 		CUsecase: us,
 		Logger:   l,

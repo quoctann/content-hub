@@ -1,7 +1,9 @@
 package bootstrap
 
 import (
+	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -31,7 +33,7 @@ func Run() error {
 	SetupRouter(engine, deps)
 
 	cfg := deps.Config.Server
-	deps.Logger.InfoWithoutCtx("Starting server", logger.String("addr", ":"+cfg.Port))
+	deps.Logger.Info("Starting server", slog.String("addr", ":"+cfg.Port))
 	err = server.Run(&http.Server{
 		Addr:           ":" + cfg.Port,
 		Handler:        engine,
@@ -39,7 +41,7 @@ func Run() error {
 		WriteTimeout:   cfg.WriteTimeout,
 		MaxHeaderBytes: 1 << 20, // 1 MB
 	}, shutdownTimeout)
-	deps.Logger.InfoWithoutCtx("Shutting down server...")
+	deps.Logger.Info("Shutting down server...")
 	return err
 }
 
@@ -51,13 +53,14 @@ func newEngine(cfg *config.Config) *gin.Engine {
 		gin.SetMode(gin.ReleaseMode)
 	}
 
+	accessLog := logger.NewAccess(cfg.Observability.OTelServiceName, cfg.Server.AppEnv, os.Stdout, os.Stderr)
 	engine := gin.New()
 	engine.Use(
 		middleware.RequestIDMiddleware(),
 		middleware.ClientInfoMiddleware(),
 		otelgin.Middleware(cfg.Observability.OTelServiceName, otelgin.WithFilter(isTraced)),
-		middleware.AccessLog(cfg.Observability.OTelServiceName),
-		middleware.Recovery(),
+		middleware.AccessLog(accessLog),
+		middleware.Recovery(accessLog),
 		middleware.CORSMiddleware(cfg),
 		middleware.SecurityHeaders(middleware.CSPOptions{
 			DefaultSrc: cfg.Security.CSPDefaultSrc,

@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -69,7 +70,7 @@ func TestContentValidation(t *testing.T) {
 			repo := &fakeContentRepo{current: tt.current}
 			engine := gin.New()
 			group := engine.Group("/contents")
-			NewAdminContentHandler(group, usecase.NewContentUsecase(repo, time.Second), testLogger(t))
+			NewAdminContentHandler(group, usecase.NewContentUsecase(repo, time.Second), slog.New(slog.DiscardHandler))
 
 			path := "/contents"
 			if tt.method == http.MethodPut {

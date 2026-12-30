@@ -4,8 +4,10 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"github.com/gin-gonic/gin"
+	"log/slog"
 	"net/http"
+
+	"github.com/gin-gonic/gin"
 
 	"github.com/quoctann/content-hub/internal/domain"
 	"github.com/quoctann/content-hub/pkg/logger"
@@ -21,7 +23,7 @@ type AccountHandler struct {
 	usecase domain.AccountUsecase
 	// secureCookies limits cookies to HTTPS; off only for local development.
 	secureCookies bool
-	logger        logger.ILogger
+	logger        *slog.Logger
 }
 
 type LoginRequest struct {
@@ -42,7 +44,7 @@ type RefreshResponse struct {
 // NewAccountHandler registers the account routes. Only login goes on the
 // loginGroup, whose rate limit guards against password guessing; refresh and
 // logout must keep working when that limit is used up.
-func NewAccountHandler(r, loginGroup gin.IRouter, au domain.AccountUsecase, secureCookies bool, l logger.ILogger) {
+func NewAccountHandler(r, loginGroup gin.IRouter, au domain.AccountUsecase, secureCookies bool, l *slog.Logger) {
 	handler := &AccountHandler{usecase: au, secureCookies: secureCookies, logger: l}
 	loginGroup.POST("/account/login", handler.Login)
 	r.POST("/account/refresh", handler.Refresh)
@@ -70,7 +72,7 @@ func (h *AccountHandler) Login(c *gin.Context) {
 
 	session, err := h.usecase.Login(c.Request.Context(), req.Username, req.Password)
 	if errors.Is(err, domain.ErrUnauthorized) {
-		h.logger.Warn(c.Request.Context(), "failed login attempt", logger.String("username", req.Username), logger.Error(err))
+		h.logger.WarnContext(c.Request.Context(), "failed login attempt", slog.String("username", req.Username), logger.Err(err))
 		respondError(c, http.StatusUnauthorized, "invalid credentials")
 		return
 	}

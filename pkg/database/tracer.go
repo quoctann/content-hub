@@ -3,65 +3,65 @@ package database
 import (
 	"context"
 	"errors"
+	"log/slog"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/tracelog"
-	"github.com/quoctann/content-hub/pkg/logger"
 )
 
-// LoggerAdapter adapts our logger.ILogger to pgx tracelog.Logger
+// LoggerAdapter sends pgx trace events to a slog.Logger.
 type LoggerAdapter struct {
-	logger          logger.ILogger
+	logger          *slog.Logger
 	redactSensitive bool
 }
 
-// NewLoggerAdapter creates a new LoggerAdapter
-func NewLoggerAdapter(l logger.ILogger, redactSensitive bool) *LoggerAdapter {
+// NewLoggerAdapter returns an adapter that, with redactSensitive, leaves out
+// SQL, arguments and database error text.
+func NewLoggerAdapter(l *slog.Logger, redactSensitive bool) *LoggerAdapter {
 	return &LoggerAdapter{logger: l, redactSensitive: redactSensitive}
 }
 
 // Log implements the tracelog.Logger interface
-func (l *LoggerAdapter) Log(ctx context.Context, level tracelog.LogLevel, msg string, data map[string]interface{}) {
-	fields := traceLogFields(data, l.redactSensitive)
+func (l *LoggerAdapter) Log(ctx context.Context, level tracelog.LogLevel, msg string, data map[string]any) {
+	attrs := traceLogAttrs(data, l.redactSensitive)
 	if !l.redactSensitive {
-		fields = append(fields, logger.String("security_warning", "SQL DEBUG LOGS CAN EXPOSE SENSITIVE DATA"))
+		attrs = append(attrs, slog.String("security_warning", "SQL DEBUG LOGS CAN EXPOSE SENSITIVE DATA"))
 	}
+	l.logger.LogAttrs(ctx, slogLevel(level), msg, attrs...)
+}
 
+func slogLevel(level tracelog.LogLevel) slog.Level {
 	switch level {
-	case tracelog.LogLevelTrace:
-		l.logger.Debug(ctx, msg, fields...)
-	case tracelog.LogLevelDebug:
-		l.logger.Debug(ctx, msg, fields...)
-	case tracelog.LogLevelInfo:
-		l.logger.Info(ctx, msg, fields...)
+	case tracelog.LogLevelTrace, tracelog.LogLevelDebug:
+		return slog.LevelDebug
 	case tracelog.LogLevelWarn:
-		l.logger.Warn(ctx, msg, fields...)
+		return slog.LevelWarn
 	case tracelog.LogLevelError:
-		l.logger.Error(ctx, msg, fields...)
+		return slog.LevelError
 	default:
-		l.logger.Info(ctx, msg, fields...)
+		return slog.LevelInfo
 	}
 }
 
-func traceLogFields(data map[string]interface{}, redactSensitive bool) []logger.Field {
-	fields := make([]logger.Field, 0, len(data))
+func traceLogAttrs(data map[string]any, redactSensitive bool) []slog.Attr {
+	attrs := make([]slog.Attr, 0, len(data))
 	for k, v := range data {
 		if redactSensitive {
 			switch k {
 			case "args", "sql":
 				continue
 			case "err":
-				fields = append(fields, logger.String("db_error", "database operation failed"))
+				attrs = append(attrs, slog.String("db_error", "database operation failed"))
 				if err, ok := v.(error); ok {
 					var pgErr *pgconn.PgError
 					if errors.As(err, &pgErr) {
-						fields = append(fields, logger.String("sqlstate", pgErr.Code))
+						attrs = append(attrs, slog.String("sqlstate", pgErr.Code))
 					}
 				}
 				continue
 			}
 		}
-		fields = append(fields, logger.Any(k, v))
+		attrs = append(attrs, slog.Any(k, v))
 	}
-	return fields
+	return attrs
 }

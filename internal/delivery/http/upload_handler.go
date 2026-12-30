@@ -1,11 +1,13 @@
 package http
 
 import (
-	"github.com/gin-gonic/gin"
 	"io"
+	"log/slog"
 	"net/http"
 	"path/filepath"
 	"strings"
+
+	"github.com/gin-gonic/gin"
 
 	"github.com/quoctann/content-hub/internal/domain"
 	"github.com/quoctann/content-hub/pkg/config"
@@ -22,10 +24,10 @@ const multipartOverhead = 1 << 20
 type UploadHandler struct {
 	store  domain.MediaStore
 	config config.Upload
-	logger logger.ILogger
+	logger *slog.Logger
 }
 
-func NewUploadHandler(r gin.IRouter, store domain.MediaStore, cfg config.Upload, l logger.ILogger) {
+func NewUploadHandler(r gin.IRouter, store domain.MediaStore, cfg config.Upload, l *slog.Logger) {
 	h := &UploadHandler{store: store, config: cfg, logger: l}
 	r.GET("/limits", h.Limits)
 	r.POST("", h.Upload)
@@ -89,7 +91,7 @@ func (h *UploadHandler) Upload(c *gin.Context) {
 	}
 	result, err := h.store.Upload(req.Context(), domain.UploadInput{Reader: src, Filename: safeFilename(file.Filename), ContentType: mimeType, Size: file.Size})
 	if err != nil {
-		h.logger.Error(req.Context(), "media upload failed", logger.Error(err))
+		h.logger.ErrorContext(req.Context(), "media upload failed", logger.Err(err))
 		respondError(c, http.StatusBadGateway, "media storage failed")
 		return
 	}

@@ -14,7 +14,7 @@ func RunMigrations(deps *Dependencies) error {
 		return nil
 	}
 
-	deps.Logger.InfoWithoutCtx("Running database migrations...")
+	deps.Logger.Info("Running database migrations...")
 	// golang-migrate creates schema_migrations as soon as it connects.
 	if err := database.EnsureSchema(context.Background(), deps.Config.Database); err != nil {
 		return err
@@ -34,6 +34,6 @@ func RunMigrations(deps *Dependencies) error {
 	if err := m.Up(); err != nil {
 		return fmt.Errorf("migration failed: %w", err)
 	}
-	deps.Logger.InfoWithoutCtx("Database migrations applied successfully")
+	deps.Logger.Info("Database migrations applied successfully")
 	return nil
 }

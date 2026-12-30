@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,7 +15,6 @@ import (
 
 	"github.com/quoctann/content-hub/internal/domain"
 	"github.com/quoctann/content-hub/internal/usecase"
-	"github.com/quoctann/content-hub/pkg/logger"
 	"github.com/quoctann/content-hub/pkg/token"
 )
 
@@ -42,21 +42,12 @@ func (r *fakeAccountRepo) GetByUsername(context.Context, string) (*domain.Accoun
 	return r.get()
 }
 
-func testLogger(t *testing.T) logger.ILogger {
-	t.Helper()
-	l, err := logger.NewZapLogger("test", "fatal")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return l
-}
-
 func newAccountEngine(t *testing.T, repo domain.AccountRepository) *gin.Engine {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
 	r := engine.Group("/")
-	NewAccountHandler(r, r, usecase.NewAccountUsecase(repo, testTokens, time.Hour), true, testLogger(t))
+	NewAccountHandler(r, r, usecase.NewAccountUsecase(repo, testTokens, time.Hour), true, slog.New(slog.DiscardHandler))
 	return engine
 }
 

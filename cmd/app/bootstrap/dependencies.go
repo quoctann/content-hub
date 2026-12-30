@@ -3,6 +3,8 @@ package bootstrap
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"os"
 	"sync"
 	"time"
 
@@ -17,7 +19,7 @@ import (
 )
 
 type Dependencies struct {
-	Logger     logger.ILogger
+	Logger     *slog.Logger
 	Config     *config.Config
 	DBPool     *pgxpool.Pool
 	MediaStore domain.MediaStore
@@ -32,10 +34,7 @@ func InitDependencies() (*Dependencies, error) {
 		return nil, err
 	}
 
-	l, err := shared.InitLogger(cfg.Server.AppEnv, cfg.Logger.Level)
-	if err != nil {
-		return nil, err
-	}
+	l := logger.New(cfg.Logger.Level, os.Stdout, os.Stderr)
 
 	shutdownTracing, err := observability.InitTracing(context.Background(), observability.TracingConfig{
 		Disabled:    cfg.Observability.OTelSDKDisabled,
@@ -44,7 +43,6 @@ func InitDependencies() (*Dependencies, error) {
 		ServiceName: cfg.Observability.OTelServiceName,
 	})
 	if err != nil {
-		_ = l.Sync()
 		return nil, fmt.Errorf("failed to initialize tracing: %w", err)
 	}
 
@@ -53,7 +51,6 @@ func InitDependencies() (*Dependencies, error) {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = shutdownTracing(shutdownCtx)
-		_ = l.Sync()
 		return nil, fmt.Errorf("failed to connect to database: %w", err)
 	}
 
@@ -81,14 +78,13 @@ func (d *Dependencies) Close() {
 		if d.shutdownTracing != nil {
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			if err := d.shutdownTracing(shutdownCtx); err != nil && d.Logger != nil {
-				d.Logger.ErrorWithoutCtx("Failed to shutdown tracing", logger.Error(err))
+				d.Logger.Error("Failed to shutdown tracing", logger.Err(err))
 			}
 			cancel()
 		}
 
 		if d.Logger != nil {
-			d.Logger.InfoWithoutCtx("Server exited gracefully")
-			_ = d.Logger.Sync()
+			d.Logger.Info("Server exited gracefully")
 		}
 	})
 }

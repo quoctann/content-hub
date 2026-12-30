@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/exaring/otelpgx"
@@ -11,10 +12,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/tracelog"
 	"github.com/quoctann/content-hub/pkg/config"
-	"github.com/quoctann/content-hub/pkg/logger"
 )
 
-func NewPostgresConnection(cfg *config.Config, l logger.ILogger) (*pgxpool.Pool, error) {
+func NewPostgresConnection(cfg *config.Config, l *slog.Logger) (*pgxpool.Pool, error) {
 	// URL carries search_path when a schema is configured, same as the migrator.
 	poolConfig, err := pgxpool.ParseConfig(URL(cfg.Database))
 	if err != nil {
@@ -68,12 +68,12 @@ func NewPostgresConnection(cfg *config.Config, l logger.ILogger) (*pgxpool.Pool,
 		return nil, fmt.Errorf("failed to verify db config: %w", err)
 	}
 
-	l.InfoWithoutCtx(
+	l.Info(
 		"Connected to Postgres with runtime config",
-		logger.String("db", dbName),
-		logger.String("user", user),
-		logger.String("search_path", searchPath),
-		logger.Any("current_schemas", schemas),
+		slog.String("db", dbName),
+		slog.String("user", user),
+		slog.String("search_path", searchPath),
+		slog.Any("current_schemas", schemas),
 	)
 
 	return pool, nil

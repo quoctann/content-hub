@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -35,8 +36,8 @@ func getContents(t *testing.T, repo *fakeSearchRepo, path string) *httptest.Resp
 	engine := gin.New()
 	r := engine
 	u := usecase.NewContentUsecase(repo, time.Second)
-	NewContentHandler(r.Group("/"), u, testLogger(t))
-	NewAdminContentHandler(r.Group("/admin/contents"), u, testLogger(t))
+	NewContentHandler(r.Group("/"), u, slog.New(slog.DiscardHandler))
+	NewAdminContentHandler(r.Group("/admin/contents"), u, slog.New(slog.DiscardHandler))
 	rec := httptest.NewRecorder()
 	engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 	return rec
