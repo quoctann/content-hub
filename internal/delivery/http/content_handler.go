@@ -115,7 +115,6 @@ func paginationOffset(page, pageSize int64) (int64, bool) {
 // @Success      200        {object}  ContentSearchResponseWrapper
 // @Failure      400        {object}  map[string]string
 // @Failure      500        {object}  map[string]string
-// @Security     ApiKeyAuth
 // @Router       /contents [get]
 func (h *ContentHandler) Search(c server.Context) {
 	var req SearchContentRequest
@@ -167,7 +166,7 @@ func (h *ContentHandler) Search(c server.Context) {
 // @Success      201      {object}  ContentResponse
 // @Failure      400      {object}  map[string]string
 // @Failure      500      {object}  map[string]string
-// @Security     ApiKeyAuth
+// @Security     CSRFToken
 // @Router       /admin/contents [post]
 func (h *ContentHandler) Store(c server.Context) {
 	var req CreateContentRequest
@@ -197,7 +196,7 @@ func (h *ContentHandler) Store(c server.Context) {
 // @Failure      400      {object}  map[string]string
 // @Failure      404      {object}  map[string]string
 // @Failure      500      {object}  map[string]string
-// @Security     ApiKeyAuth
+// @Security     CSRFToken
 // @Router       /admin/contents/{id} [put]
 func (h *ContentHandler) Update(c server.Context) {
 	var path contentIDRequest
@@ -235,7 +234,7 @@ func (h *ContentHandler) Update(c server.Context) {
 // @Param       visible   query  string  false  "Visibility filter: true (visible only), false (hidden only), or empty (all)"
 // @Success    200      {object}  AdminContentResponseWrapper
 // @Failure    500      {object}  map[string]string
-// @Security   ApiKeyAuth
+// @Security   CSRFToken
 // @Router    /admin/contents [get]
 func (h *ContentHandler) AdminList(ctx server.Context) {
 	var req AdminListContentRequest
@@ -303,7 +302,7 @@ func (h *ContentHandler) AdminList(ctx server.Context) {
 // @Failure      400     {object}  map[string]string
 // @Failure      404     {object}  map[string]string
 // @Failure      500     {object}  map[string]string
-// @Security     ApiKeyAuth
+// @Security     CSRFToken
 // @Router       /admin/contents/{id} [get]
 func (h *ContentHandler) GetByID(c server.Context) {
 	var path contentIDRequest
@@ -324,7 +323,7 @@ func (h *ContentHandler) GetByID(c server.Context) {
 
 // Delete godoc
 // @Summary      Delete content
-// @Description  Permanently delete a content entry
+// @Description  Soft-delete a content entry
 // @Tags         admin-contents
 // @Accept       json
 // @Produce      json
@@ -333,7 +332,7 @@ func (h *ContentHandler) GetByID(c server.Context) {
 // @Failure      400     {object}  map[string]string
 // @Failure      404     {object}  map[string]string
 // @Failure      500     {object}  map[string]string
-// @Security     ApiKeyAuth
+// @Security     CSRFToken
 // @Router       /admin/contents/{id} [delete]
 func (h *ContentHandler) Delete(c server.Context) {
 	var path contentIDRequest
@@ -363,7 +362,7 @@ func (h *ContentHandler) Delete(c server.Context) {
 // @Failure      400      {object}  map[string]string
 // @Failure      404      {object}  map[string]string
 // @Failure      500     {object}  map[string]string
-// @Security     ApiKeyAuth
+// @Security     CSRFToken
 // @Router       /admin/contents/{id}/hide [patch]
 func (h *ContentHandler) ToggleHide(c server.Context) {
 	var path contentIDRequest

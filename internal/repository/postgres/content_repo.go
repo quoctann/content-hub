@@ -181,7 +181,7 @@ func (r *contentRepo) Search(ctx context.Context, filter domain.SearchFilter, cu
 	args := fts.args
 	nextArg := len(args) + 1 // next available $N slot
 
-	const baseColumns = "DISTINCT c.id, c.title, c.text_data, c.ocr_text, c.caption, c.link, c.type, c.is_hidden, c.created_at, c.updated_at"
+	const baseColumns = "c.id, c.title, c.text_data, c.ocr_text, c.caption, c.link, c.type, c.is_hidden, c.created_at, c.updated_at"
 	rankExpr := "0.0"
 	if hasFTS {
 		rankExpr = fts.rank
@@ -206,7 +206,7 @@ func (r *contentRepo) Search(ctx context.Context, filter domain.SearchFilter, cu
 
 	orderSQL := contentOrderSQL(hasFTS)
 
-	countSQL := "SELECT COUNT(DISTINCT c.id) FROM content c" + whereSQL
+	countSQL := "SELECT COUNT(*) FROM content c" + whereSQL
 	var totalCount int64
 	if err := r.db.QueryRow(ctx, countSQL, args...).Scan(&totalCount); err != nil {
 		return nil, 0, fmt.Errorf("failed to count results: %w", err)

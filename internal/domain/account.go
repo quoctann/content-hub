@@ -16,11 +16,8 @@ type Account struct {
 }
 
 type AccountRepository interface {
-	Create(ctx context.Context, acc *Account) error
 	GetByID(ctx context.Context, id int64) (*Account, error)
 	GetByUsername(ctx context.Context, username string) (*Account, error)
-	Update(ctx context.Context, acc *Account) error
-	Delete(ctx context.Context, id int64) error
 }
 
 type AccountUsecase interface {

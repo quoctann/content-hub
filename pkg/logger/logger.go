@@ -259,23 +259,3 @@ func Bool(key string, val bool) Field {
 	}
 	return Field{Key: key, Type: FieldTypeBool, Int64Val: i}
 }
-
-/*
-// For multiple loggers
-
-type MultiLogger struct {
-    loggers []ILogger
-}
-
-func NewMultiLogger(loggers ...ILogger) ILogger {
-    return &MultiLogger{loggers: loggers}
-}
-
-func (m *MultiLogger) Info(ctx context.Context, msg string, fields ...Field) {
-    for _, logger := range m.loggers {
-        logger.Info(ctx, msg, fields...)
-    }
-}
-// ... implement other ILogger methods
-
-*/

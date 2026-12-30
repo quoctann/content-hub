@@ -48,30 +48,6 @@ func JWTAuth(cfg JWTAuthConfig) server.MiddlewareFunc {
 	}
 }
 
-func RefreshTokenAuth(secret string) server.MiddlewareFunc {
-	return func(c server.Context) (server.Context, error) {
-		tokenString, err := c.Cookie("refresh_token")
-		if err != nil || tokenString == "" {
-			return nil, server.Error401("missing refresh token")
-		}
-
-		claims, err := ParseAndValidateToken(tokenString, secret)
-		if err != nil {
-			return nil, err
-		}
-
-		if claims.TokenType != "refresh" {
-			return nil, server.Error401("invalid token type")
-		}
-
-		userID, _ := strconv.ParseInt(claims.Subject, 10, 64)
-		c.SetValue("userID", userID)
-		c.SetValue("role", claims.Role)
-
-		return c, nil
-	}
-}
-
 func ParseAndValidateToken(tokenString string, secret string) (*JWTClaims, error) {
 	token, err := jwt.ParseWithClaims(tokenString, &JWTClaims{}, func(token *jwt.Token) (interface{}, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {

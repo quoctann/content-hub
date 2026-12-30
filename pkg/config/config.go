@@ -60,8 +60,6 @@ type Database struct {
 }
 
 type Security struct {
-	APIKey string `env:"SECURITY_API_KEY"`
-
 	// AllowedOrigins is a comma-separated list parsed into a slice automatically.
 	// Example: SECURITY_ALLOW_ORIGINS=http://localhost:5173,http://localhost:3000
 	AllowedOrigins []string `env:"SECURITY_ALLOW_ORIGINS" envSeparator:","`
