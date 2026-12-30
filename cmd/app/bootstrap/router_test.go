@@ -11,8 +11,8 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/quoctann/content-hub/pkg/config"
-	"github.com/quoctann/content-hub/pkg/middleware"
 	"github.com/quoctann/content-hub/pkg/server"
+	"github.com/quoctann/content-hub/pkg/token"
 )
 
 func TestOnlyLoginIsRateLimited(t *testing.T) {
@@ -90,14 +90,14 @@ func TestRouteTable(t *testing.T) {
 // or refresh token, and a write without a CSRF token.
 func TestAdminRoutesAreProtected(t *testing.T) {
 	engine := newTestEngine(t)
-	do := func(method, path, role, tokenType string) int {
+	do := func(method, path, role string, kind token.Kind) int {
 		req := httptest.NewRequest(method, strings.ReplaceAll(path, ":id", "1"), nil)
 		if role != "" {
-			token, err := middleware.GenerateToken(testSecret, time.Hour, "content-hub", role, tokenType, 1)
+			raw, err := token.NewManager(testSecret).Issue(kind, token.Claims{AccountID: 1, Role: role}, time.Hour)
 			if err != nil {
 				t.Fatal(err)
 			}
-			req.AddCookie(&http.Cookie{Name: "access_token", Value: token})
+			req.AddCookie(&http.Cookie{Name: "access_token", Value: raw})
 		}
 		rec := httptest.NewRecorder()
 		engine.ServeHTTP(rec, req)

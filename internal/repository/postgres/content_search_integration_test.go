@@ -36,15 +36,15 @@ func (f searchFixture) image(ocr, caption string) int64 {
 func (f searchFixture) search(matchType string, keywords ...string) []int64 {
 	f.t.Helper()
 	filter := domain.SearchFilter{Keywords: keywords, MatchType: matchType}
-	items, total, err := f.repo.Search(context.Background(), filter, "", 100)
+	page, err := f.repo.Search(context.Background(), filter, 0, 100)
 	if err != nil {
 		f.t.Fatalf("Search(%q) error = %v", keywords, err)
 	}
-	if total != int64(len(items)) {
-		f.t.Errorf("Search(%q) total = %d, items = %d", keywords, total, len(items))
+	if page.TotalCount != int64(len(page.Items)) {
+		f.t.Errorf("Search(%q) total = %d, items = %d", keywords, page.TotalCount, len(page.Items))
 	}
-	ids := make([]int64, len(items))
-	for i, item := range items {
+	ids := make([]int64, len(page.Items))
+	for i, item := range page.Items {
 		ids[i] = item.ID
 	}
 	return ids
@@ -153,11 +153,11 @@ func TestSearchRankStaysWithinOne(t *testing.T) {
 	f.add(domain.Content{Title: ptr("mèo mèo mèo cat"), OCRText: ptr("mèo cat"), Caption: ptr("cat cat cat cats"), Type: domain.Image})
 
 	for _, keywords := range [][]string{{"mèo"}, {"cat"}, {"mèo", "cat", "meo"}} {
-		items, _, err := f.repo.Search(context.Background(), domain.SearchFilter{Keywords: keywords}, "", 10)
+		page, err := f.repo.Search(context.Background(), domain.SearchFilter{Keywords: keywords}, 0, 10)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(items) != 1 || items[0].Rank <= 0.5 || items[0].Rank > 1 {
+		if items := page.Items; len(items) != 1 || items[0].Rank <= 0.5 || items[0].Rank > 1 {
 			t.Errorf("Search(%q) = %+v, want one row ranked in (0.5, 1]", keywords, items)
 		}
 	}

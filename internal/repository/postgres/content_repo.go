@@ -37,13 +37,17 @@ func (r *contentRepo) Create(ctx context.Context, c *domain.Content) error {
 	return nil
 }
 
-// contentColumns is the column list shared by single-row reads so Scan order
-// stays in one place.
+// contentColumns is the column list shared by every read.
 const contentColumns = "id, title, text_data, ocr_text, caption, link, type, is_hidden, created_at, updated_at"
+
+// contentFields lists the scan targets for contentColumns, in the same order.
+func contentFields(c *domain.Content) []any {
+	return []any{&c.ID, &c.Title, &c.TextData, &c.OCRText, &c.Caption, &c.Link, &c.Type, &c.IsHidden, &c.CreatedAt, &c.UpdatedAt}
+}
 
 func scanContent(row pgx.Row) (*domain.Content, error) {
 	var c domain.Content
-	if err := row.Scan(&c.ID, &c.Title, &c.TextData, &c.OCRText, &c.Caption, &c.Link, &c.Type, &c.IsHidden, &c.CreatedAt, &c.UpdatedAt); err != nil {
+	if err := row.Scan(contentFields(&c)...); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, domain.ErrNotFound
 		}
@@ -168,74 +172,52 @@ func visibilityCondition(filter domain.SearchFilter) string {
 	}
 }
 
-func (r *contentRepo) Search(ctx context.Context, filter domain.SearchFilter, cursor string, num int64) ([]domain.Content, int64, error) {
-	offset := parseCursor(cursor)
-	if num <= 0 {
-		num = 10
-	}
-
-	fts, hasFTS := buildSearchQuery(filter.Keywords, filter.MatchType)
-
-	// args holds positional query parameters ($1, $2, …). The full-text
-	// arguments come first because fts numbers its placeholders from $1.
-	args := fts.args
-	nextArg := len(args) + 1 // next available $N slot
-
-	const baseColumns = "c.id, c.title, c.text_data, c.ocr_text, c.caption, c.link, c.type, c.is_hidden, c.created_at, c.updated_at"
-	rankExpr := "0.0"
-	if hasFTS {
-		rankExpr = fts.rank
-	}
-	selectSQL := fmt.Sprintf("SELECT %s, %s AS rank FROM content c", baseColumns, rankExpr)
-
+func (r *contentRepo) Search(ctx context.Context, filter domain.SearchFilter, offset, limit int64) (*domain.ContentPage, error) {
 	conditions := []string{"c.deleted_at IS NULL"}
-
-	if vis := visibilityCondition(filter); vis != "" {
-		conditions = append(conditions, vis)
+	if visibility := visibilityCondition(filter); visibility != "" {
+		conditions = append(conditions, visibility)
 	}
+
+	// The full-text arguments come first because fts numbers its placeholders
+	// from $1.
+	fts, hasFTS := buildSearchQuery(filter.Keywords, filter.MatchType)
+	args := fts.args
+	rank := "0.0"
 	if hasFTS {
+		rank = fts.rank
 		conditions = append(conditions, fts.condition)
 	}
 	if filter.ContentType != "" {
-		conditions = append(conditions, fmt.Sprintf("c.type = $%d", nextArg))
 		args = append(args, string(filter.ContentType))
-		nextArg++
+		conditions = append(conditions, fmt.Sprintf("c.type = $%d", len(args)))
+	}
+	from := " FROM content c WHERE " + strings.Join(conditions, " AND ")
+
+	var page domain.ContentPage
+	if err := r.db.QueryRow(ctx, "SELECT COUNT(*)"+from, args...).Scan(&page.TotalCount); err != nil {
+		return nil, fmt.Errorf("failed to count results: %w", err)
 	}
 
-	whereSQL := " WHERE " + strings.Join(conditions, " AND ")
-
-	orderSQL := contentOrderSQL(hasFTS)
-
-	countSQL := "SELECT COUNT(*) FROM content c" + whereSQL
-	var totalCount int64
-	if err := r.db.QueryRow(ctx, countSQL, args...).Scan(&totalCount); err != nil {
-		return nil, 0, fmt.Errorf("failed to count results: %w", err)
-	}
-
-	dataSQL := selectSQL + whereSQL + orderSQL + fmt.Sprintf(" LIMIT $%d OFFSET $%d", nextArg, nextArg+1)
-	dataArgs := append(args, num, offset)
-
-	rows, err := r.db.Query(ctx, dataSQL, dataArgs...)
+	args = append(args, limit, offset)
+	query := fmt.Sprintf("SELECT %s, %s AS rank%s%s LIMIT $%d OFFSET $%d",
+		contentColumns, rank, from, contentOrderSQL(hasFTS), len(args)-1, len(args))
+	rows, err := r.db.Query(ctx, query, args...)
 	if err != nil {
-		return nil, 0, fmt.Errorf("search query failed: %w", err)
+		return nil, fmt.Errorf("search query failed: %w", err)
 	}
 	defer rows.Close()
 
-	var contents []domain.Content
 	for rows.Next() {
 		var c domain.Content
-		var rank float64
-		if err := rows.Scan(&c.ID, &c.Title, &c.TextData, &c.OCRText, &c.Caption, &c.Link, &c.Type, &c.IsHidden, &c.CreatedAt, &c.UpdatedAt, &rank); err != nil {
-			return nil, 0, fmt.Errorf("scan failed: %w", err)
+		if err := rows.Scan(append(contentFields(&c), &c.Rank)...); err != nil {
+			return nil, fmt.Errorf("scan failed: %w", err)
 		}
-		c.Rank = rank
-		contents = append(contents, c)
+		page.Items = append(page.Items, c)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, 0, fmt.Errorf("failed to read search results: %w", err)
+		return nil, fmt.Errorf("failed to read search results: %w", err)
 	}
-
-	return contents, totalCount, nil
+	return &page, nil
 }
 
 func contentOrderSQL(hasFTS bool) string {
@@ -243,18 +225,4 @@ func contentOrderSQL(hasFTS bool) string {
 		return " ORDER BY rank DESC, c.created_at DESC, c.id DESC"
 	}
 	return " ORDER BY c.created_at DESC, c.id DESC"
-}
-
-// parseCursor decodes a cursor string (a stringified integer offset) into an
-// int64. An empty or invalid cursor returns 0.
-func parseCursor(cursor string) int64 {
-	if cursor == "" {
-		return 0
-	}
-	var offset int64
-	_, _ = fmt.Sscanf(cursor, "%d", &offset)
-	if offset < 0 {
-		return 0
-	}
-	return offset
 }

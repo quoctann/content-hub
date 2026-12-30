@@ -53,17 +53,10 @@ type SearchFilter struct {
 	VisibilityFilter string
 }
 
-type PaginationMeta struct {
-	TotalCount int64  `json:"total_count"`
-	PageSize   int64  `json:"page_size"`
-	Cursor     string `json:"cursor"`
-	NextCursor string `json:"next_cursor"` // Empty string if no more results
-	HasMore    bool   `json:"has_more"`
-}
-
-type ContentSearchResult struct {
+// ContentPage is one page of a search, with the number of matches overall.
+type ContentPage struct {
 	Items      []Content
-	Pagination PaginationMeta
+	TotalCount int64
 }
 
 // ContentPatch is a partial update. Only fields with Set == true are written;
@@ -87,7 +80,7 @@ type ContentRepository interface {
 	DeleteMany(ctx context.Context, ids []int64) error
 	GetByID(ctx context.Context, id int64) (*Content, error)
 	SetHidden(ctx context.Context, id int64, hidden bool) error
-	Search(ctx context.Context, filter SearchFilter, cursor string, num int64) ([]Content, int64, error)
+	Search(ctx context.Context, filter SearchFilter, offset, limit int64) (*ContentPage, error)
 }
 
 type ContentUsecase interface {
@@ -97,5 +90,5 @@ type ContentUsecase interface {
 	DeleteMany(ctx context.Context, ids []int64) error
 	GetByID(ctx context.Context, id int64) (*Content, error)
 	SetHidden(ctx context.Context, id int64, hidden bool) error
-	Search(ctx context.Context, filter SearchFilter, cursor string, num int64) (*ContentSearchResult, error)
+	Search(ctx context.Context, filter SearchFilter, offset, limit int64) (*ContentPage, error)
 }

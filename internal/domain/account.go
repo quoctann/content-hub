@@ -20,10 +20,19 @@ type AccountRepository interface {
 	GetByUsername(ctx context.Context, username string) (*Account, error)
 }
 
+// Session is what a signed-in client holds. RefreshToken is empty when only the
+// access token was renewed.
+type Session struct {
+	AccessToken  string
+	AccessTTL    time.Duration
+	RefreshToken string
+	RefreshTTL   time.Duration
+}
+
+// AccountUsecase methods return ErrUnauthorized for bad credentials and for an
+// account that is gone or locked.
 type AccountUsecase interface {
-	// Login returns ErrUnauthorized for an unknown user, a wrong password or a
-	// locked account.
-	Login(ctx context.Context, username, password string) (*Account, error)
-	// GetActive returns ErrUnauthorized if the account is gone or locked.
-	GetActive(ctx context.Context, id int64) (*Account, error)
+	Login(ctx context.Context, username, password string) (*Session, error)
+	// Refresh renews the access token; the refresh token stays the same.
+	Refresh(ctx context.Context, refreshToken string) (*Session, error)
 }

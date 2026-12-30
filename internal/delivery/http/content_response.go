@@ -1,6 +1,7 @@
 package http
 
 import (
+	"strconv"
 	"time"
 
 	"github.com/quoctann/content-hub/internal/domain"
@@ -38,10 +39,8 @@ func ToContentResponse(c *domain.Content) *ContentResponse {
 
 func ToContentResponseList(contents []domain.Content) []ContentResponse {
 	responses := make([]ContentResponse, len(contents))
-	for i, c := range contents {
-		if resp := ToContentResponse(&c); resp != nil {
-			responses[i] = *resp
-		}
+	for i := range contents {
+		responses[i] = *ToContentResponse(&contents[i])
 	}
 	return responses
 }
@@ -59,17 +58,19 @@ type ContentSearchResponseWrapper struct {
 	Pagination PaginationMetaResponse `json:"pagination"`
 }
 
-func ToContentSearchResponse(result *domain.ContentSearchResult) *ContentSearchResponseWrapper {
-	return &ContentSearchResponseWrapper{
-		Items: ToContentResponseList(result.Items),
-		Pagination: PaginationMetaResponse{
-			TotalCount: result.Pagination.TotalCount,
-			PageSize:   result.Pagination.PageSize,
-			Cursor:     result.Pagination.Cursor,
-			NextCursor: result.Pagination.NextCursor,
-			HasMore:    result.Pagination.HasMore,
-		},
+// ToContentSearchResponse describes the page at offset. The next cursor is the
+// offset of the following page, or empty on the last one.
+func ToContentSearchResponse(page *domain.ContentPage, cursor string, offset, pageSize int64) *ContentSearchResponseWrapper {
+	pagination := PaginationMetaResponse{
+		TotalCount: page.TotalCount,
+		PageSize:   pageSize,
+		Cursor:     cursor,
 	}
+	if next := offset + pageSize; int64(len(page.Items)) == pageSize && next < page.TotalCount {
+		pagination.HasMore = true
+		pagination.NextCursor = strconv.FormatInt(next, 10)
+	}
+	return &ContentSearchResponseWrapper{Items: ToContentResponseList(page.Items), Pagination: pagination}
 }
 
 type AdminPaginationResponse struct {
@@ -84,15 +85,12 @@ type AdminContentResponseWrapper struct {
 	Pagination AdminPaginationResponse `json:"pagination"`
 }
 
-func ToAdminContentResponse(result *domain.ContentSearchResult, page, pageSize int64) *AdminContentResponseWrapper {
-	totalPages := (result.Pagination.TotalCount + pageSize - 1) / pageSize
-	if totalPages < 1 {
-		totalPages = 1
-	}
+func ToAdminContentResponse(result *domain.ContentPage, page, pageSize int64) *AdminContentResponseWrapper {
+	totalPages := max(1, (result.TotalCount+pageSize-1)/pageSize)
 	return &AdminContentResponseWrapper{
 		Items: ToContentResponseList(result.Items),
 		Pagination: AdminPaginationResponse{
-			TotalCount: result.Pagination.TotalCount,
+			TotalCount: result.TotalCount,
 			Page:       page,
 			PageSize:   pageSize,
 			TotalPages: totalPages,

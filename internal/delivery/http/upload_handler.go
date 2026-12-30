@@ -16,6 +16,9 @@ var uploadMediaTypes = map[string]domain.ContentType{
 	"image/jpeg": domain.Image, "image/png": domain.Image, "image/webp": domain.Image, "video/mp4": domain.Video,
 }
 
+// multipartOverhead is the room left for multipart headers around the file.
+const multipartOverhead = 1 << 20
+
 type UploadHandler struct {
 	store  domain.MediaStore
 	config config.Upload
@@ -34,61 +37,63 @@ func (h *UploadHandler) Limits(c server.Context) {
 
 func (h *UploadHandler) Upload(c server.Context) {
 	if !h.config.Enabled || h.store == nil {
-		c.JSON(http.StatusNotFound, map[string]string{"error": "uploads are disabled"})
+		respondError(c, http.StatusNotFound, "uploads are disabled")
 		return
 	}
 	req := c.Request()
-	if req.ContentLength > h.config.MaxFileBytes+1<<20 {
-		c.JSON(http.StatusRequestEntityTooLarge, map[string]string{"error": "file is too large"})
+	maxBody := h.config.MaxFileBytes + multipartOverhead
+	if req.ContentLength > maxBody {
+		respondError(c, http.StatusRequestEntityTooLarge, "file is too large")
 		return
 	}
-	req.Body = http.MaxBytesReader(c.ResponseWriter(), req.Body, h.config.MaxFileBytes+1<<20)
-	if err := req.ParseMultipartForm(h.config.MaxFileBytes + 1<<20); err != nil {
-		c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid multipart upload"})
+	req.Body = http.MaxBytesReader(c.ResponseWriter(), req.Body, maxBody)
+	if err := req.ParseMultipartForm(maxBody); err != nil {
+		respondError(c, http.StatusBadRequest, "invalid multipart upload")
 		return
 	}
 	files := req.MultipartForm.File["file"]
 	if len(files) != 1 || len(req.MultipartForm.File) != 1 {
-		c.JSON(http.StatusBadRequest, map[string]string{"error": "exactly one file is required"})
+		respondError(c, http.StatusBadRequest, "exactly one file is required")
 		return
 	}
 	file := files[0]
 	if file.Size <= 0 {
-		c.JSON(http.StatusBadRequest, map[string]string{"error": "file is empty"})
+		respondError(c, http.StatusBadRequest, "file is empty")
 		return
 	}
 	if file.Size > h.config.MaxFileBytes {
-		c.JSON(http.StatusRequestEntityTooLarge, map[string]string{"error": "file is too large"})
+		respondError(c, http.StatusRequestEntityTooLarge, "file is too large")
 		return
 	}
 	src, err := file.Open()
 	if err != nil {
-		c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid file"})
+		respondError(c, http.StatusBadRequest, "invalid file")
 		return
 	}
 	defer src.Close()
 	probe := make([]byte, 512)
 	n, err := io.ReadFull(src, probe)
 	if err != nil && err != io.ErrUnexpectedEOF {
-		c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid file"})
+		respondError(c, http.StatusBadRequest, "invalid file")
 		return
 	}
-	mediaType, ok := uploadMediaTypes[http.DetectContentType(probe[:n])]
+	mimeType := http.DetectContentType(probe[:n])
+	mediaType, ok := uploadMediaTypes[mimeType]
 	if !ok {
-		c.JSON(http.StatusUnsupportedMediaType, map[string]string{"error": "unsupported file type"})
+		respondError(c, http.StatusUnsupportedMediaType, "unsupported file type")
 		return
 	}
 	if _, err := src.Seek(0, io.SeekStart); err != nil {
-		c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid file"})
+		respondError(c, http.StatusBadRequest, "invalid file")
 		return
 	}
-	result, err := h.store.Upload(req.Context(), domain.UploadInput{Reader: src, Filename: safeFilename(file.Filename), ContentType: http.DetectContentType(probe[:n]), Size: file.Size})
+	result, err := h.store.Upload(req.Context(), domain.UploadInput{Reader: src, Filename: safeFilename(file.Filename), ContentType: mimeType, Size: file.Size})
 	if err != nil {
 		h.logger.Error(req.Context(), "media upload failed", logger.Error(err))
-		c.JSON(http.StatusBadGateway, map[string]string{"error": "media storage failed"})
+		respondError(c, http.StatusBadGateway, "media storage failed")
 		return
 	}
-	c.JSON(http.StatusCreated, map[string]interface{}{"url": result.URL, "type": mediaType, "mime_type": http.DetectContentType(probe[:n]), "size_bytes": file.Size})
+	c.JSON(http.StatusCreated, map[string]interface{}{"url": result.URL, "type": mediaType, "mime_type": mimeType, "size_bytes": file.Size})
 }
 
 func safeFilename(name string) string {

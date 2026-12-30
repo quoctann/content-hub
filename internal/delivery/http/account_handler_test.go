@@ -14,13 +14,12 @@ import (
 
 	"github.com/quoctann/content-hub/internal/domain"
 	"github.com/quoctann/content-hub/internal/usecase"
-	"github.com/quoctann/content-hub/pkg/config"
 	"github.com/quoctann/content-hub/pkg/logger"
-	"github.com/quoctann/content-hub/pkg/middleware"
 	"github.com/quoctann/content-hub/pkg/server"
+	"github.com/quoctann/content-hub/pkg/token"
 )
 
-const testJWTSecret = "test-only-secret-at-least-32-characters"
+var testTokens = token.NewManager("test-only-secret-at-least-32-characters")
 
 // fakeAccountRepo serves a single account, or err when set.
 type fakeAccountRepo struct {
@@ -56,16 +55,9 @@ func testLogger(t *testing.T) logger.ILogger {
 func newAccountEngine(t *testing.T, repo domain.AccountRepository) *gin.Engine {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
-	cfg := &config.Config{Security: config.Security{JWTSecret: testJWTSecret, JWTExpiry: time.Hour}}
-	h := &AccountHandler{
-		AUsecase: usecase.NewAccountUsecase(repo, testJWTSecret, time.Hour),
-		Config:   cfg,
-		Logger:   testLogger(t),
-	}
 	engine := gin.New()
-	r := server.NewGinRouter(engine)
-	r.POST("/login", h.Login)
-	r.POST("/refresh", h.Refresh)
+	r := server.NewGinRouter(engine).Group("/")
+	NewAccountHandler(r, r, usecase.NewAccountUsecase(repo, testTokens, time.Hour), true, testLogger(t))
 	return engine
 }
 
@@ -93,7 +85,7 @@ func TestLoginStatus(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(`{"username":"u","password":"`+tt.password+`"}`))
+			req := httptest.NewRequest(http.MethodPost, "/account/login", strings.NewReader(`{"username":"u","password":"`+tt.password+`"}`))
 			req.Header.Set("Content-Type", "application/json")
 			rec := httptest.NewRecorder()
 			newAccountEngine(t, tt.repo).ServeHTTP(rec, req)
@@ -108,7 +100,7 @@ func TestRefreshStatus(t *testing.T) {
 	tests := []struct {
 		name      string
 		repo      *fakeAccountRepo
-		tokenType string
+		tokenType token.Kind
 		want      int
 	}{
 		{"active", &fakeAccountRepo{account: testAccount(t, true)}, "refresh", http.StatusOK},
@@ -139,7 +131,7 @@ func TestRefreshUsesCurrentRole(t *testing.T) {
 		if cookie.Name != "access_token" {
 			continue
 		}
-		claims, err := middleware.ParseAndValidateToken(cookie.Value, testJWTSecret)
+		claims, err := testTokens.Verify(token.Access, cookie.Value)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -151,15 +143,36 @@ func TestRefreshUsesCurrentRole(t *testing.T) {
 	t.Fatal("no access_token cookie")
 }
 
-func refresh(t *testing.T, repo *fakeAccountRepo, tokenType, role string) *httptest.ResponseRecorder {
+func refresh(t *testing.T, repo *fakeAccountRepo, kind token.Kind, role string) *httptest.ResponseRecorder {
 	t.Helper()
-	token, err := middleware.GenerateToken(testJWTSecret, time.Hour, "content-hub", role, tokenType, 7)
+	raw, err := testTokens.Issue(kind, token.Claims{AccountID: 7, Role: role}, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodPost, "/refresh", nil)
-	req.AddCookie(&http.Cookie{Name: "refresh_token", Value: token})
+	req := httptest.NewRequest(http.MethodPost, "/account/refresh", nil)
+	req.AddCookie(&http.Cookie{Name: "refresh_token", Value: raw})
 	rec := httptest.NewRecorder()
 	newAccountEngine(t, repo).ServeHTTP(rec, req)
 	return rec
+}
+
+func TestLoginSetsSessionCookies(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/account/login", strings.NewReader(`{"username":"u","password":"right"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	newAccountEngine(t, &fakeAccountRepo{account: testAccount(t, true)}).ServeHTTP(rec, req)
+
+	wantMaxAge := map[string]int{"access_token": 3600, "refresh_token": 7 * 3600, "csrf_token": 3600}
+	for _, cookie := range rec.Result().Cookies() {
+		if cookie.MaxAge != wantMaxAge[cookie.Name] {
+			t.Errorf("%s max age = %d, want %d", cookie.Name, cookie.MaxAge, wantMaxAge[cookie.Name])
+		}
+		if readable := cookie.Name == "csrf_token"; cookie.HttpOnly == readable || !cookie.Secure || cookie.Path != "/" {
+			t.Errorf("unexpected attributes: %+v", cookie)
+		}
+		delete(wantMaxAge, cookie.Name)
+	}
+	if len(wantMaxAge) != 0 {
+		t.Errorf("missing cookies: %v", wantMaxAge)
+	}
 }
