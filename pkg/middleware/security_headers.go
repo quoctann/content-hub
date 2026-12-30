@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/quoctann/content-hub/pkg/server"
+	"github.com/gin-gonic/gin"
 )
 
 type CSPOptions struct {
@@ -19,7 +19,7 @@ type CSPOptions struct {
 	ObjectSrc  string
 }
 
-func SecurityHeaders(opts CSPOptions) server.MiddlewareFunc {
+func SecurityHeaders(opts CSPOptions) gin.HandlerFunc {
 	csp := fmt.Sprintf(
 		"default-src %s; script-src %s; style-src %s; img-src %s; font-src %s; connect-src %s; frame-src %s; media-src %s; object-src %s; frame-ancestors 'none'",
 		buildDirective("'self'", opts.DefaultSrc),
@@ -33,14 +33,14 @@ func SecurityHeaders(opts CSPOptions) server.MiddlewareFunc {
 		buildDirective("'none'", opts.ObjectSrc),
 	)
 
-	return func(c server.Context) (server.Context, error) {
-		c.SetHeader("X-Content-Type-Options", "nosniff")
-		c.SetHeader("X-Frame-Options", "DENY")
-		c.SetHeader("Referrer-Policy", "strict-origin-when-cross-origin")
-		c.SetHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
-		c.SetHeader("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
-		c.SetHeader("Content-Security-Policy", csp)
-		return c, nil
+	return func(c *gin.Context) {
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.Header("X-Frame-Options", "DENY")
+		c.Header("Referrer-Policy", "strict-origin-when-cross-origin")
+		c.Header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		c.Header("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+		c.Header("Content-Security-Policy", csp)
+		c.Next()
 	}
 }
 

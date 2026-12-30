@@ -11,14 +11,13 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/quoctann/content-hub/pkg/config"
-	"github.com/quoctann/content-hub/pkg/server"
 	"github.com/quoctann/content-hub/pkg/token"
 )
 
 func TestOnlyLoginIsRateLimited(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
-	SetupRouter(server.NewGinRouter(engine), &Dependencies{Config: &config.Config{}})
+	SetupRouter(engine, &Dependencies{Config: &config.Config{}})
 
 	post := func(path string) int {
 		rec := httptest.NewRecorder()
@@ -52,7 +51,7 @@ func newTestEngine(t *testing.T) *gin.Engine {
 	t.Cleanup(func() { gin.SetMode(gin.TestMode) })
 	engine := gin.New()
 	cfg := &config.Config{Security: config.Security{JWTSecret: testSecret, JWTExpiry: time.Hour}}
-	SetupRouter(server.NewGinRouter(engine), &Dependencies{Config: cfg})
+	SetupRouter(engine, &Dependencies{Config: cfg})
 	return engine
 }
 

@@ -12,7 +12,6 @@ import (
 
 	"github.com/quoctann/content-hub/internal/domain"
 	"github.com/quoctann/content-hub/internal/usecase"
-	"github.com/quoctann/content-hub/pkg/server"
 )
 
 // fakeContentRepo holds one row and records whether it was written.
@@ -69,7 +68,7 @@ func TestContentValidation(t *testing.T) {
 			gin.SetMode(gin.TestMode)
 			repo := &fakeContentRepo{current: tt.current}
 			engine := gin.New()
-			group := server.NewGinRouter(engine).Group("/contents")
+			group := engine.Group("/contents")
 			NewAdminContentHandler(group, usecase.NewContentUsecase(repo, time.Second), testLogger(t))
 
 			path := "/contents"

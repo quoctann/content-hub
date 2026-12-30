@@ -1,7 +1,9 @@
 package middleware
 
 import (
-	"github.com/quoctann/content-hub/pkg/server"
+	"net/http"
+
+	"github.com/gin-gonic/gin"
 	"github.com/quoctann/content-hub/pkg/token"
 )
 
@@ -9,19 +11,27 @@ import (
 const AccessTokenCookie = "access_token"
 
 // RequireAdmin lets through requests carrying a valid admin access token.
-func RequireAdmin(tokens *token.Manager) server.MiddlewareFunc {
-	return func(c server.Context) (server.Context, error) {
+func RequireAdmin(tokens *token.Manager) gin.HandlerFunc {
+	return func(c *gin.Context) {
 		raw, err := c.Cookie(AccessTokenCookie)
 		if err != nil || raw == "" {
-			return nil, server.Error401("missing access token")
+			abort(c, http.StatusUnauthorized, "missing access token")
+			return
 		}
 		claims, err := tokens.Verify(token.Access, raw)
 		if err != nil {
-			return nil, server.Error401("invalid token")
+			abort(c, http.StatusUnauthorized, "invalid token")
+			return
 		}
 		if claims.Role != "admin" {
-			return nil, server.Error403("forbidden")
+			abort(c, http.StatusForbidden, "forbidden")
+			return
 		}
-		return c, nil
+		c.Next()
 	}
+}
+
+// abort stops the handler chain with a JSON error.
+func abort(c *gin.Context, status int, message string) {
+	c.AbortWithStatusJSON(status, gin.H{"error": message})
 }

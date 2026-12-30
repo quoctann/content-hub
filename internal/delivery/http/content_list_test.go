@@ -13,7 +13,6 @@ import (
 
 	"github.com/quoctann/content-hub/internal/domain"
 	"github.com/quoctann/content-hub/internal/usecase"
-	"github.com/quoctann/content-hub/pkg/server"
 )
 
 // fakeSearchRepo serves pages of a list with total rows and records the call.
@@ -34,7 +33,7 @@ func getContents(t *testing.T, repo *fakeSearchRepo, path string) *httptest.Resp
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
-	r := server.NewGinRouter(engine)
+	r := engine
 	u := usecase.NewContentUsecase(repo, time.Second)
 	NewContentHandler(r.Group("/"), u, testLogger(t))
 	NewAdminContentHandler(r.Group("/admin/contents"), u, testLogger(t))

@@ -3,17 +3,18 @@ package bootstrap
 import (
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"golang.org/x/time/rate"
 
 	httpDelivery "github.com/quoctann/content-hub/internal/delivery/http"
 	"github.com/quoctann/content-hub/internal/repository/postgres"
 	"github.com/quoctann/content-hub/internal/usecase"
 	"github.com/quoctann/content-hub/pkg/middleware"
-	"github.com/quoctann/content-hub/pkg/server"
 	"github.com/quoctann/content-hub/pkg/token"
 )
 
-func SetupRouter(router server.Router, deps *Dependencies) {
+// SetupRouter wires handlers, usecases and repositories to their routes.
+func SetupRouter(router gin.IRouter, deps *Dependencies) {
 	httpDelivery.RegisterHealthChecks(router)
 	httpDelivery.RegisterK8SHealthChecks(router, deps.DBPool)
 

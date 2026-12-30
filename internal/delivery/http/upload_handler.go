@@ -1,6 +1,7 @@
 package http
 
 import (
+	"github.com/gin-gonic/gin"
 	"io"
 	"net/http"
 	"path/filepath"
@@ -9,7 +10,6 @@ import (
 	"github.com/quoctann/content-hub/internal/domain"
 	"github.com/quoctann/content-hub/pkg/config"
 	"github.com/quoctann/content-hub/pkg/logger"
-	"github.com/quoctann/content-hub/pkg/server"
 )
 
 var uploadMediaTypes = map[string]domain.ContentType{
@@ -25,28 +25,28 @@ type UploadHandler struct {
 	logger logger.ILogger
 }
 
-func NewUploadHandler(r server.RouterGroup, store domain.MediaStore, cfg config.Upload, l logger.ILogger) {
+func NewUploadHandler(r gin.IRouter, store domain.MediaStore, cfg config.Upload, l logger.ILogger) {
 	h := &UploadHandler{store: store, config: cfg, logger: l}
 	r.GET("/limits", h.Limits)
 	r.POST("", h.Upload)
 }
 
-func (h *UploadHandler) Limits(c server.Context) {
-	c.JSON(http.StatusOK, map[string]interface{}{"enabled": h.config.Enabled, "max_batch_files": h.config.MaxBatchFiles, "max_file_bytes": h.config.MaxFileBytes, "allowed_mime_types": []string{"image/jpeg", "image/png", "image/webp", "video/mp4"}})
+func (h *UploadHandler) Limits(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"enabled": h.config.Enabled, "max_batch_files": h.config.MaxBatchFiles, "max_file_bytes": h.config.MaxFileBytes, "allowed_mime_types": []string{"image/jpeg", "image/png", "image/webp", "video/mp4"}})
 }
 
-func (h *UploadHandler) Upload(c server.Context) {
+func (h *UploadHandler) Upload(c *gin.Context) {
 	if !h.config.Enabled || h.store == nil {
 		respondError(c, http.StatusNotFound, "uploads are disabled")
 		return
 	}
-	req := c.Request()
+	req := c.Request
 	maxBody := h.config.MaxFileBytes + multipartOverhead
 	if req.ContentLength > maxBody {
 		respondError(c, http.StatusRequestEntityTooLarge, "file is too large")
 		return
 	}
-	req.Body = http.MaxBytesReader(c.ResponseWriter(), req.Body, maxBody)
+	req.Body = http.MaxBytesReader(c.Writer, req.Body, maxBody)
 	if err := req.ParseMultipartForm(maxBody); err != nil {
 		respondError(c, http.StatusBadRequest, "invalid multipart upload")
 		return
@@ -93,7 +93,7 @@ func (h *UploadHandler) Upload(c server.Context) {
 		respondError(c, http.StatusBadGateway, "media storage failed")
 		return
 	}
-	c.JSON(http.StatusCreated, map[string]interface{}{"url": result.URL, "type": mediaType, "mime_type": mimeType, "size_bytes": file.Size})
+	c.JSON(http.StatusCreated, gin.H{"url": result.URL, "type": mediaType, "mime_type": mimeType, "size_bytes": file.Size})
 }
 
 func safeFilename(name string) string {

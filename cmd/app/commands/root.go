@@ -13,8 +13,8 @@ var env string
 var rootCmd = &cobra.Command{
 	Use:   "api",
 	Short: "Content Hub API Server",
-	Long: `Content Hub API Server`,
-	Run: run,
+	Long:  `Content Hub API Server`,
+	Run:   run,
 }
 
 func Execute() {
@@ -42,13 +42,7 @@ func run(cmd *cobra.Command, args []string) {
 		os.Setenv("APP_ENV", env)
 	}
 
-	app, err := bootstrap.NewApp()
-	if err != nil {
-		fmt.Printf("Failed to initialize application: %v\n", err)
-		os.Exit(1)
-	}
-
-	if err := app.Start(); err != nil {
+	if err := bootstrap.Run(); err != nil {
 		fmt.Printf("Application stopped with error: %v\n", err)
 		os.Exit(1)
 	}

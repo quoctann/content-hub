@@ -1,29 +1,35 @@
 package middleware
 
 import (
-	"github.com/quoctann/content-hub/pkg/server"
+	"net/http"
+
+	"github.com/gin-gonic/gin"
 )
 
-func CSRFProtection() server.MiddlewareFunc {
-	return func(c server.Context) (server.Context, error) {
-		if c.Request().Method == "GET" || c.Request().Method == "HEAD" || c.Request().Method == "OPTIONS" {
-			return c, nil
+// CSRFProtection rejects writes whose X-CSRF-Token header does not match the
+// csrf_token cookie (double submit).
+func CSRFProtection() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		switch c.Request.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+			c.Next()
+			return
 		}
 
-		cookieCSRF, err := c.Cookie("csrf_token")
-		if err != nil || cookieCSRF == "" {
-			return nil, server.Error403("missing csrf token")
+		cookie, err := c.Cookie("csrf_token")
+		if err != nil || cookie == "" {
+			abort(c, http.StatusForbidden, "missing csrf token")
+			return
 		}
-
-		headerCSRF := c.Request().Header.Get("X-CSRF-Token")
-		if headerCSRF == "" {
-			return nil, server.Error403("missing csrf token header")
+		header := c.GetHeader("X-CSRF-Token")
+		if header == "" {
+			abort(c, http.StatusForbidden, "missing csrf token header")
+			return
 		}
-
-		if cookieCSRF != headerCSRF {
-			return nil, server.Error403("csrf token mismatch")
+		if cookie != header {
+			abort(c, http.StatusForbidden, "csrf token mismatch")
+			return
 		}
-
-		return c, nil
+		c.Next()
 	}
 }

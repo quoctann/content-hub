@@ -1,102 +1,79 @@
 package bootstrap
 
 import (
-	"context"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/quoctann/content-hub/pkg/config"
 	"github.com/quoctann/content-hub/pkg/logger"
 	"github.com/quoctann/content-hub/pkg/middleware"
 	"github.com/quoctann/content-hub/pkg/server"
 	"go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin"
 )
 
-type App struct {
-	deps   *Dependencies
-	server server.Server
-}
+const shutdownTimeout = 30 * time.Second
 
-func NewApp() (*App, error) {
+// Run starts the API and blocks until it fails or is told to stop.
+func Run() error {
 	deps, err := InitDependencies()
 	if err != nil {
-		return nil, err
+		return err
+	}
+	defer deps.Close()
+
+	if err := RunMigrations(deps); err != nil {
+		return err
 	}
 
-	// Determine Gin mode based on environment
-	ginMode := gin.DebugMode
-	if deps.Config.Server.AppEnv == "prod" {
-		ginMode = gin.ReleaseMode
+	engine := newEngine(deps.Config)
+	SetupRouter(engine, deps)
+
+	cfg := deps.Config.Server
+	deps.Logger.InfoWithoutCtx("Starting server", logger.String("addr", ":"+cfg.Port))
+	err = server.Run(&http.Server{
+		Addr:           ":" + cfg.Port,
+		Handler:        engine,
+		ReadTimeout:    cfg.ReadTimeout,
+		WriteTimeout:   cfg.WriteTimeout,
+		MaxHeaderBytes: 1 << 20, // 1 MB
+	}, shutdownTimeout)
+	deps.Logger.InfoWithoutCtx("Shutting down server...")
+	return err
+}
+
+// newEngine installs the middleware shared by every route. Order matters:
+// request ID, client info and tracing come first so that access logs and
+// recovered panics carry them.
+func newEngine(cfg *config.Config) *gin.Engine {
+	if cfg.Server.AppEnv == "prod" {
+		gin.SetMode(gin.ReleaseMode)
 	}
 
-	srv := server.NewHTTPServer(
-		server.WithAddr(":"+deps.Config.Server.Port),
-		server.WithServiceName(deps.Config.Observability.OTelServiceName),
-		server.WithGinMiddleware(
-			middleware.RequestIDMiddleware(),
-			middleware.ClientInfoMiddleware(),
-			otelgin.Middleware(
-				deps.Config.Observability.OTelServiceName,
-				otelgin.WithFilter(func(request *http.Request) bool {
-					return request.URL.Path != "/health" && !strings.HasPrefix(request.URL.Path, "/health/")
-				}),
-			),
-		),
-		server.WithShutdownTimeout(30*time.Second),
-		server.WithReadTimeout(deps.Config.Server.ReadTimeout),
-		server.WithWriteTimeout(deps.Config.Server.WriteTimeout),
-		server.WithGinMode(ginMode),
+	engine := gin.New()
+	engine.Use(
+		middleware.RequestIDMiddleware(),
+		middleware.ClientInfoMiddleware(),
+		otelgin.Middleware(cfg.Observability.OTelServiceName, otelgin.WithFilter(isTraced)),
+		middleware.AccessLog(cfg.Observability.OTelServiceName),
+		middleware.Recovery(),
+		middleware.CORSMiddleware(cfg),
+		middleware.SecurityHeaders(middleware.CSPOptions{
+			DefaultSrc: cfg.Security.CSPDefaultSrc,
+			ScriptSrc:  cfg.Security.CSPScriptSrc,
+			StyleSrc:   cfg.Security.CSPStyleSrc,
+			ImgSrc:     cfg.Security.CSPImgSrc,
+			FontSrc:    cfg.Security.CSPFontSrc,
+			ConnectSrc: cfg.Security.CSPConnectSrc,
+			FrameSrc:   cfg.Security.CSPFrameSrc,
+			MediaSrc:   cfg.Security.CSPMediaSrc,
+			ObjectSrc:  cfg.Security.CSPObjectSrc,
+		}),
 	)
-
-	app := &App{
-		deps:   deps,
-		server: srv,
-	}
-
-	srv.OnBeforeStart(func() error {
-		app.deps.Logger.InfoWithoutCtx("Starting server", logger.String("addr", ":"+app.deps.Config.Server.Port))
-
-		// Apply CORS middleware
-		ginRouter := srv.Engine()
-		ginRouter.Use(middleware.CORSMiddleware(app.deps.Config))
-
-		// Apply security headers middleware
-		srv.Router().Use(middleware.SecurityHeaders(middleware.CSPOptions{
-			DefaultSrc: app.deps.Config.Security.CSPDefaultSrc,
-			ScriptSrc:  app.deps.Config.Security.CSPScriptSrc,
-			StyleSrc:   app.deps.Config.Security.CSPStyleSrc,
-			ImgSrc:     app.deps.Config.Security.CSPImgSrc,
-			FontSrc:    app.deps.Config.Security.CSPFontSrc,
-			ConnectSrc: app.deps.Config.Security.CSPConnectSrc,
-			FrameSrc:   app.deps.Config.Security.CSPFrameSrc,
-			MediaSrc:   app.deps.Config.Security.CSPMediaSrc,
-			ObjectSrc:  app.deps.Config.Security.CSPObjectSrc,
-		}))
-
-		// Auto-migration
-		if err := RunMigrations(app.deps); err != nil {
-			return err
-		}
-
-		SetupRouter(srv.Router(), app.deps)
-		return nil
-	})
-
-	srv.OnAfterStop(func() error {
-		app.deps.Logger.InfoWithoutCtx("Shutting down server...")
-		app.deps.Close()
-		return nil
-	})
-
-	return app, nil
+	return engine
 }
 
-func (a *App) Start() error {
-	defer a.deps.Close()
-	return a.server.Start()
-}
-
-func (a *App) Stop(ctx context.Context) error {
-	return a.server.Stop(ctx)
+func isTraced(r *http.Request) bool {
+	return r.URL.Path != "/health" && !strings.HasPrefix(r.URL.Path, "/health/")
 }

@@ -15,7 +15,6 @@ import (
 	"github.com/quoctann/content-hub/internal/domain"
 	"github.com/quoctann/content-hub/internal/usecase"
 	"github.com/quoctann/content-hub/pkg/logger"
-	"github.com/quoctann/content-hub/pkg/server"
 	"github.com/quoctann/content-hub/pkg/token"
 )
 
@@ -56,7 +55,7 @@ func newAccountEngine(t *testing.T, repo domain.AccountRepository) *gin.Engine {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
-	r := server.NewGinRouter(engine).Group("/")
+	r := engine.Group("/")
 	NewAccountHandler(r, r, usecase.NewAccountUsecase(repo, testTokens, time.Hour), true, testLogger(t))
 	return engine
 }

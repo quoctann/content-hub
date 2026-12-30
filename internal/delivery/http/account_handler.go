@@ -4,12 +4,12 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"github.com/gin-gonic/gin"
 	"net/http"
 
 	"github.com/quoctann/content-hub/internal/domain"
 	"github.com/quoctann/content-hub/pkg/logger"
 	"github.com/quoctann/content-hub/pkg/middleware"
-	"github.com/quoctann/content-hub/pkg/server"
 )
 
 const (
@@ -42,7 +42,7 @@ type RefreshResponse struct {
 // NewAccountHandler registers the account routes. Only login goes on the
 // loginGroup, whose rate limit guards against password guessing; refresh and
 // logout must keep working when that limit is used up.
-func NewAccountHandler(r, loginGroup server.RouterGroup, au domain.AccountUsecase, secureCookies bool, l logger.ILogger) {
+func NewAccountHandler(r, loginGroup gin.IRouter, au domain.AccountUsecase, secureCookies bool, l logger.ILogger) {
 	handler := &AccountHandler{usecase: au, secureCookies: secureCookies, logger: l}
 	loginGroup.POST("/account/login", handler.Login)
 	r.POST("/account/refresh", handler.Refresh)
@@ -61,16 +61,16 @@ func NewAccountHandler(r, loginGroup server.RouterGroup, au domain.AccountUsecas
 // @Failure      401      {object}  map[string]string
 // @Failure      500      {object}  map[string]string
 // @Router       /account/login [post]
-func (h *AccountHandler) Login(c server.Context) {
+func (h *AccountHandler) Login(c *gin.Context) {
 	var req LoginRequest
-	if err := c.Bind(&req); err != nil {
+	if err := c.ShouldBind(&req); err != nil {
 		respondInvalidRequest(c)
 		return
 	}
 
-	session, err := h.usecase.Login(c.Request().Context(), req.Username, req.Password)
+	session, err := h.usecase.Login(c.Request.Context(), req.Username, req.Password)
 	if errors.Is(err, domain.ErrUnauthorized) {
-		h.logger.Warn(c.Request().Context(), "failed login attempt", logger.String("username", req.Username), logger.Error(err))
+		h.logger.Warn(c.Request.Context(), "failed login attempt", logger.String("username", req.Username), logger.Error(err))
 		respondError(c, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
@@ -97,14 +97,14 @@ func (h *AccountHandler) Login(c server.Context) {
 // @Failure      401      {object}  map[string]string
 // @Failure      500      {object}  map[string]string
 // @Router       /account/refresh [post]
-func (h *AccountHandler) Refresh(c server.Context) {
+func (h *AccountHandler) Refresh(c *gin.Context) {
 	refreshToken, err := c.Cookie(refreshTokenCookie)
 	if err != nil || refreshToken == "" {
 		respondError(c, http.StatusUnauthorized, "missing refresh token")
 		return
 	}
 
-	session, err := h.usecase.Refresh(c.Request().Context(), refreshToken)
+	session, err := h.usecase.Refresh(c.Request.Context(), refreshToken)
 	if errors.Is(err, domain.ErrUnauthorized) {
 		respondError(c, http.StatusUnauthorized, "invalid refresh token")
 		return
@@ -130,17 +130,17 @@ func (h *AccountHandler) Refresh(c server.Context) {
 // @Produce      json
 // @Success      200  {object}  map[string]string
 // @Router       /account/logout [post]
-func (h *AccountHandler) Logout(c server.Context) {
+func (h *AccountHandler) Logout(c *gin.Context) {
 	h.setCookie(c, middleware.AccessTokenCookie, "", -1)
 	h.setCookie(c, refreshTokenCookie, "", -1)
 	h.setCookie(c, csrfTokenCookie, "", -1)
 
-	c.JSON(http.StatusOK, map[string]string{"message": "logged out"})
+	c.JSON(http.StatusOK, gin.H{"message": "logged out"})
 }
 
 // startSession stores the session in cookies and returns a new CSRF token for
 // the client to send back in the X-CSRF-Token header.
-func (h *AccountHandler) startSession(c server.Context, session *domain.Session) (string, error) {
+func (h *AccountHandler) startSession(c *gin.Context, session *domain.Session) (string, error) {
 	csrfToken, err := generateCSRFToken()
 	if err != nil {
 		return "", err
@@ -155,8 +155,8 @@ func (h *AccountHandler) startSession(c server.Context, session *domain.Session)
 
 // setCookie hides every cookie from JavaScript except the CSRF token, which the
 // client has to read. A negative maxAge deletes the cookie.
-func (h *AccountHandler) setCookie(c server.Context, name, value string, maxAge int) {
-	c.SetCookie(name, value, maxAge, "/", h.secureCookies, name != csrfTokenCookie)
+func (h *AccountHandler) setCookie(c *gin.Context, name, value string, maxAge int) {
+	c.SetCookie(name, value, maxAge, "/", "", h.secureCookies, name != csrfTokenCookie)
 }
 
 func generateCSRFToken() (string, error) {
