@@ -21,24 +21,20 @@ func NewContentRepo(db *pgxpool.Pool) domain.ContentRepository {
 	}
 }
 
+// Create inserts c and overwrites it with the stored row, so database defaults
+// such as id and timestamps are filled in.
 func (r *contentRepo) Create(ctx context.Context, c *domain.Content) error {
-	tx, err := r.db.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to begin transaction: %w", err)
-	}
-	defer tx.Rollback(ctx)
-
 	query := `
 		INSERT INTO content (title, text_data, ocr_text, caption, link, file_name, type, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
-		RETURNING id
-	`
-	err = tx.QueryRow(ctx, query, c.Title, c.TextData, c.OCRText, c.Caption, c.Link, c.FileName, c.Type).Scan(&c.ID)
+		RETURNING ` + contentColumns
+	created, err := scanContent(r.db.QueryRow(ctx, query, c.Title, c.TextData, c.OCRText, c.Caption, c.Link, c.FileName, c.Type))
 	if err != nil {
 		return fmt.Errorf("failed to insert content: %w", err)
 	}
-
-	return tx.Commit(ctx)
+	created.FileName = c.FileName
+	*c = *created
+	return nil
 }
 
 // contentColumns is the column list shared by single-row reads so Scan order
@@ -148,56 +144,6 @@ func (r *contentRepo) SetHidden(ctx context.Context, id int64, hidden bool) erro
 	return nil
 }
 
-// tsQuery holds the resolved tsquery function name and its single argument,
-// ready to be embedded as tsFunc('simple', unaccent($1)) in SQL.
-type tsQuery struct {
-	fn  string // "plainto_tsquery" or "to_tsquery"
-	arg string // the query string to pass as $1
-}
-
-// buildTSQuery resolves the correct PostgreSQL tsquery variant from the filter.
-//
-//   - No keywords: zero value (no FTS condition added)
-//   - Single keyword: plainto_tsquery (handles tokenisation automatically)
-//   - Multiple keywords: to_tsquery with explicit & / | operators
-//
-// Single-quote escaping is applied only for the multi-keyword to_tsquery path,
-// which needs the operator syntax, plainto_tsquery never needs it.
-func buildTSQuery(filter domain.SearchFilter) (tsQuery, bool) {
-	keywords := filter.Keywords
-
-	// Normalize: strip blank entries produced by trailing commas or extra spaces.
-	cleaned := keywords[:0]
-	for _, kw := range keywords {
-		if trimmed := strings.TrimSpace(kw); trimmed != "" {
-			cleaned = append(cleaned, trimmed)
-		}
-	}
-	keywords = cleaned
-
-	switch {
-	case len(keywords) == 0:
-		return tsQuery{}, false // no FTS - browse / list mode
-
-	case len(keywords) == 1:
-		// Single keyword; plainto_tsquery is simpler and handles all edge cases.
-		return tsQuery{fn: "plainto_tsquery", arg: keywords[0]}, true
-
-	default:
-		// Multiple keywords: build an explicit operator expression for to_tsquery.
-		op := " | "
-		if filter.MatchType == "and" {
-			op = " & "
-		}
-		// Escape single quotes so they are valid inside a to_tsquery string literal.
-		escaped := make([]string, len(keywords))
-		for i, kw := range keywords {
-			escaped[i] = strings.ReplaceAll(kw, "'", "''")
-		}
-		return tsQuery{fn: "to_tsquery", arg: strings.Join(escaped, op)}, true
-	}
-}
-
 // visibilityCondition returns the SQL fragment (if any) that enforces the
 // requested visibility policy.
 //
@@ -228,21 +174,17 @@ func (r *contentRepo) Search(ctx context.Context, filter domain.SearchFilter, cu
 		num = 10
 	}
 
-	tsq, hasFTS := buildTSQuery(filter)
+	fts, hasFTS := buildSearchQuery(filter.Keywords, filter.MatchType)
 
-	// args holds positional query parameters ($1, $2, …).
-	// When FTS is active, $1 is always the tsquery argument so the SELECT and
-	// WHERE clauses can reference it with a fixed placeholder.
-	var args []any
-	if hasFTS {
-		args = append(args, tsq.arg) // $1
-	}
+	// args holds positional query parameters ($1, $2, …). The full-text
+	// arguments come first because fts numbers its placeholders from $1.
+	args := fts.args
 	nextArg := len(args) + 1 // next available $N slot
 
 	const baseColumns = "DISTINCT c.id, c.title, c.text_data, c.ocr_text, c.caption, c.link, c.type, c.is_hidden, c.created_at, c.updated_at"
 	rankExpr := "0.0"
 	if hasFTS {
-		rankExpr = fmt.Sprintf("ts_rank(search_vector, %s('simple', public.unaccent($1)))", tsq.fn)
+		rankExpr = fts.rank
 	}
 	selectSQL := fmt.Sprintf("SELECT %s, %s AS rank FROM content c", baseColumns, rankExpr)
 
@@ -252,7 +194,7 @@ func (r *contentRepo) Search(ctx context.Context, filter domain.SearchFilter, cu
 		conditions = append(conditions, vis)
 	}
 	if hasFTS {
-		conditions = append(conditions, fmt.Sprintf("search_vector @@ %s('simple', public.unaccent($1))", tsq.fn))
+		conditions = append(conditions, fts.condition)
 	}
 	if filter.ContentType != "" {
 		conditions = append(conditions, fmt.Sprintf("c.type = $%d", nextArg))
@@ -288,6 +230,9 @@ func (r *contentRepo) Search(ctx context.Context, filter domain.SearchFilter, cu
 		}
 		c.Rank = rank
 		contents = append(contents, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("failed to read search results: %w", err)
 	}
 
 	return contents, totalCount, nil
