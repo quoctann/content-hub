@@ -23,12 +23,18 @@ func NewContentUsecase(c domain.ContentRepository, timeout time.Duration) domain
 func (u *contentUsecase) Create(ctx context.Context, content *domain.Content) error {
 	ctx, cancel := context.WithTimeout(ctx, u.contextTimeout)
 	defer cancel()
+	if err := validateNewContent(content); err != nil {
+		return err
+	}
 	return u.contentRepo.Create(ctx, content)
 }
 
 func (u *contentUsecase) Update(ctx context.Context, id int64, patch domain.ContentPatch) (*domain.Content, error) {
 	ctx, cancel := context.WithTimeout(ctx, u.contextTimeout)
 	defer cancel()
+	if err := u.validatePatch(ctx, id, patch); err != nil {
+		return nil, err
+	}
 	return u.contentRepo.Update(ctx, id, patch)
 }
 

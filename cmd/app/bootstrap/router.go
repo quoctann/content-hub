@@ -24,10 +24,10 @@ func SetupRouter(router server.Router, deps *Dependencies) {
 	accountRepo := postgres.NewAccountRepo(deps.DBPool)
 	accountUsecase := usecase.NewAccountUsecase(accountRepo, deps.Config.Security.JWTSecret, deps.Config.Security.JWTExpiry)
 
-	// Public routes (Login) — rate limited to 5 attempts per minute per IP
+	// Public account routes. Only login is rate limited: 5 attempts per minute per IP
 	loginGroup := router.Group("/")
 	loginGroup.Use(middleware.RateLimiter(rate.Every(time.Minute/5), 5))
-	httpDelivery.NewAccountHandler(loginGroup, accountUsecase, deps.Config, deps.Logger)
+	httpDelivery.NewAccountHandler(router.Group("/"), loginGroup, accountUsecase, deps.Config, deps.Logger)
 
 	// Public, read-only content routes (search only; writes live under /admin)
 	contentGroup := router.Group("/")

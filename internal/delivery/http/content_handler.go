@@ -54,9 +54,14 @@ func invalidRequest(c server.Context, err error) {
 	c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid request"})
 }
 
-// contentError maps usecase errors to responses: 404 only for a missing row,
-// 500 (logged) for everything else, so a DB outage is not reported as "not found".
+// contentError maps usecase errors to responses: 400 for a broken content rule,
+// 404 only for a missing row, 500 (logged) for everything else, so a DB outage is not reported as "not found".
 func (h *ContentHandler) contentError(c server.Context, err error, msg string) {
+	var invalid *domain.ValidationError
+	if errors.As(err, &invalid) {
+		c.JSON(http.StatusBadRequest, map[string]string{"error": invalid.Message})
+		return
+	}
 	if errors.Is(err, domain.ErrNotFound) {
 		c.JSON(http.StatusNotFound, map[string]string{"error": "content not found"})
 		return
@@ -173,8 +178,7 @@ func (h *ContentHandler) Store(c server.Context) {
 	content := req.ToDomain()
 
 	if err := h.CUsecase.Create(c.Request().Context(), content); err != nil {
-		h.Logger.Error(c.Request().Context(), "failed to store content", logger.Error(err))
-		c.JSON(http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+		h.contentError(c, err, "failed to store content")
 		return
 	}
 
