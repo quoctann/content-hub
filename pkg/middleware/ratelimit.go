@@ -7,10 +7,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"golang.org/x/time/rate"
 
 	"github.com/quoctann/content-hub/pkg/logger"
-	"github.com/quoctann/content-hub/pkg/server"
 )
 
 type ipLimiter struct {
@@ -20,7 +20,7 @@ type ipLimiter struct {
 
 // RateLimiter returns a middleware that limits requests per IP address.
 // r is the number of events per second, b is the burst size.
-func RateLimiter(r rate.Limit, b int) server.MiddlewareFunc {
+func RateLimiter(r rate.Limit, b int) gin.HandlerFunc {
 	var mu sync.Mutex
 	limiters := make(map[string]*ipLimiter)
 
@@ -50,15 +50,16 @@ func RateLimiter(r rate.Limit, b int) server.MiddlewareFunc {
 		return il.limiter
 	}
 
-	return func(c server.Context) (server.Context, error) {
-		ip := logger.ClientInfoFromContext(c.Request().Context()).IP
+	return func(c *gin.Context) {
+		ip := logger.ClientInfoFromContext(c.Request.Context()).IP
 		if ip == "" {
-			ip, _ = clientIP(c.Request())
+			ip, _ = clientIP(c.Request)
 		}
 		if !getLimiter(ip).Allow() {
-			return nil, &server.HTTPError{Code: http.StatusTooManyRequests, Message: "too many requests"}
+			abort(c, http.StatusTooManyRequests, "too many requests")
+			return
 		}
-		return c, nil
+		c.Next()
 	}
 }
 

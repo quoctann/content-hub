@@ -2,7 +2,6 @@ package usecase
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/quoctann/content-hub/internal/domain"
@@ -62,43 +61,8 @@ func (u *contentUsecase) SetHidden(ctx context.Context, id int64, hidden bool) e
 	return u.contentRepo.SetHidden(ctx, id, hidden)
 }
 
-func (u *contentUsecase) Search(ctx context.Context, filter domain.SearchFilter, cursor string, num int64) (*domain.ContentSearchResult, error) {
+func (u *contentUsecase) Search(ctx context.Context, filter domain.SearchFilter, offset, limit int64) (*domain.ContentPage, error) {
 	ctx, cancel := context.WithTimeout(ctx, u.contextTimeout)
 	defer cancel()
-
-	// Validate num
-	if num <= 0 {
-		num = 10
-	}
-
-	// Get items and total count from repository
-	items, total, err := u.contentRepo.Search(ctx, filter, cursor, num)
-	if err != nil {
-		return nil, err
-	}
-
-	// Parse cursor as offset
-	var offset int64 = 0
-	if cursor != "" {
-		_, _ = fmt.Sscanf(cursor, "%d", &offset)
-	}
-
-	// Calculate next cursor
-	nextCursor := ""
-	hasMore := false
-	if int64(len(items)) == num && offset+num < total {
-		hasMore = true
-		nextCursor = fmt.Sprintf("%d", offset+num)
-	}
-
-	return &domain.ContentSearchResult{
-		Items: items,
-		Pagination: domain.PaginationMeta{
-			TotalCount: total,
-			PageSize:   num,
-			Cursor:     cursor,
-			NextCursor: nextCursor,
-			HasMore:    hasMore,
-		},
-	}, nil
+	return u.contentRepo.Search(ctx, filter, offset, limit)
 }

@@ -4,10 +4,12 @@ definitions:
     enum:
     - text
     - image
+    - video
     type: string
     x-enum-varnames:
     - Text
     - Image
+    - Video
   http.AdminContentResponseWrapper:
     properties:
       items:
@@ -78,6 +80,7 @@ definitions:
         enum:
         - text
         - image
+        - video
         type: string
     required:
     - type
@@ -144,6 +147,7 @@ definitions:
         enum:
         - text
         - image
+        - video
         type: string
     type: object
 host: localhost:8080
@@ -256,7 +260,7 @@ paths:
         in: query
         name: keywords
         type: string
-      - description: Content type filter (image, text)
+      - description: Content type filter (image, text, video)
         in: query
         name: type
         type: string
@@ -279,15 +283,50 @@ paths:
               type: string
             type: object
       security:
-      - ApiKeyAuth: []
+      - CSRFToken: []
       summary: List all content for admin
+      tags:
+      - admin-contents
+    post:
+      consumes:
+      - application/json
+      description: Store a new content
+      parameters:
+      - description: Content
+        in: body
+        name: content
+        required: true
+        schema:
+          $ref: '#/definitions/http.CreateContentRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/http.ContentResponse'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - CSRFToken: []
+      summary: Store content
       tags:
       - admin-contents
   /admin/contents/{id}:
     delete:
       consumes:
       - application/json
-      description: Permanently delete a content entry
+      description: Soft-delete a content entry
       parameters:
       - description: Content ID
         in: path
@@ -318,7 +357,7 @@ paths:
               type: string
             type: object
       security:
-      - ApiKeyAuth: []
+      - CSRFToken: []
       summary: Delete content
       tags:
       - admin-contents
@@ -358,8 +397,54 @@ paths:
               type: string
             type: object
       security:
-      - ApiKeyAuth: []
+      - CSRFToken: []
       summary: Get content by ID
+      tags:
+      - admin-contents
+    put:
+      consumes:
+      - application/json
+      description: Update existing content (supports partial updates)
+      parameters:
+      - description: Content ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Content (partial fields allowed)
+        in: body
+        name: content
+        required: true
+        schema:
+          $ref: '#/definitions/http.UpdateContentRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/http.ContentResponse'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - CSRFToken: []
+      summary: Update content
       tags:
       - admin-contents
   /admin/contents/{id}/hide:
@@ -405,7 +490,7 @@ paths:
               type: string
             type: object
       security:
-      - ApiKeyAuth: []
+      - CSRFToken: []
       summary: Toggle content visibility
       tags:
       - admin-contents
@@ -424,7 +509,7 @@ paths:
         in: query
         name: match_type
         type: string
-      - description: Content type filter (image, text)
+      - description: Content type filter (image, text, video)
         in: query
         name: type
         type: string
@@ -455,85 +540,7 @@ paths:
             additionalProperties:
               type: string
             type: object
-      security:
-      - ApiKeyAuth: []
       summary: Search contents
-      tags:
-      - contents
-    post:
-      consumes:
-      - application/json
-      description: Store a new content
-      parameters:
-      - description: Content
-        in: body
-        name: content
-        required: true
-        schema:
-          $ref: '#/definitions/http.CreateContentRequest'
-      produces:
-      - application/json
-      responses:
-        "201":
-          description: Created
-          schema:
-            $ref: '#/definitions/http.ContentResponse'
-        "400":
-          description: Bad Request
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "500":
-          description: Internal Server Error
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-      security:
-      - ApiKeyAuth: []
-      summary: Store content
-      tags:
-      - contents
-  /contents/{id}:
-    put:
-      consumes:
-      - application/json
-      description: Update existing content (supports partial updates)
-      parameters:
-      - description: Content ID
-        in: path
-        name: id
-        required: true
-        type: integer
-      - description: Content (partial fields allowed)
-        in: body
-        name: content
-        required: true
-        schema:
-          $ref: '#/definitions/http.UpdateContentRequest'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/http.ContentResponse'
-        "400":
-          description: Bad Request
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-        "500":
-          description: Internal Server Error
-          schema:
-            additionalProperties:
-              type: string
-            type: object
-      security:
-      - ApiKeyAuth: []
-      summary: Update content
       tags:
       - contents
   /health/live:
@@ -551,4 +558,11 @@ paths:
       summary: Liveness probe
       tags:
       - health
+securityDefinitions:
+  CSRFToken:
+    description: Admin routes need the access_token cookie from /account/login. Writes
+      also need this header to match the csrf_token cookie.
+    in: header
+    name: X-CSRF-Token
+    type: apiKey
 swagger: "2.0"

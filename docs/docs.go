@@ -147,7 +147,7 @@ const docTemplate = `{
             "get": {
                 "security": [
                     {
-                        "ApiKeyAuth": []
+                        "CSRFToken": []
                     }
                 ],
                 "description": "List all content including hidden ones, with optional search/filter",
@@ -182,7 +182,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Content type filter (image, text)",
+                        "description": "Content type filter (image, text, video)",
                         "name": "type",
                         "in": "query"
                     },
@@ -210,13 +210,68 @@ const docTemplate = `{
                         }
                     }
                 }
+            },
+            "post": {
+                "security": [
+                    {
+                        "CSRFToken": []
+                    }
+                ],
+                "description": "Store a new content",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "admin-contents"
+                ],
+                "summary": "Store content",
+                "parameters": [
+                    {
+                        "description": "Content",
+                        "name": "content",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/http.CreateContentRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/http.ContentResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
             }
         },
         "/admin/contents/{id}": {
             "get": {
                 "security": [
                     {
-                        "ApiKeyAuth": []
+                        "CSRFToken": []
                     }
                 ],
                 "description": "Get a single content entry by its ID",
@@ -275,13 +330,84 @@ const docTemplate = `{
                     }
                 }
             },
+            "put": {
+                "security": [
+                    {
+                        "CSRFToken": []
+                    }
+                ],
+                "description": "Update existing content (supports partial updates)",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "admin-contents"
+                ],
+                "summary": "Update content",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Content ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Content (partial fields allowed)",
+                        "name": "content",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/http.UpdateContentRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/http.ContentResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            },
             "delete": {
                 "security": [
                     {
-                        "ApiKeyAuth": []
+                        "CSRFToken": []
                     }
                 ],
-                "description": "Permanently delete a content entry",
+                "description": "Soft-delete a content entry",
                 "consumes": [
                     "application/json"
                 ],
@@ -339,7 +465,7 @@ const docTemplate = `{
             "patch": {
                 "security": [
                     {
-                        "ApiKeyAuth": []
+                        "CSRFToken": []
                     }
                 ],
                 "description": "Set content as hidden or visible",
@@ -410,11 +536,6 @@ const docTemplate = `{
         },
         "/contents": {
             "get": {
-                "security": [
-                    {
-                        "ApiKeyAuth": []
-                    }
-                ],
                 "description": "Search contents by keywords and type",
                 "consumes": [
                     "application/json"
@@ -441,7 +562,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Content type filter (image, text)",
+                        "description": "Content type filter (image, text, video)",
                         "name": "type",
                         "in": "query"
                     },
@@ -463,125 +584,6 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/http.ContentSearchResponseWrapper"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
-                        }
-                    }
-                }
-            },
-            "post": {
-                "security": [
-                    {
-                        "ApiKeyAuth": []
-                    }
-                ],
-                "description": "Store a new content",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "contents"
-                ],
-                "summary": "Store content",
-                "parameters": [
-                    {
-                        "description": "Content",
-                        "name": "content",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/http.CreateContentRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "201": {
-                        "description": "Created",
-                        "schema": {
-                            "$ref": "#/definitions/http.ContentResponse"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        "/contents/{id}": {
-            "put": {
-                "security": [
-                    {
-                        "ApiKeyAuth": []
-                    }
-                ],
-                "description": "Update existing content (supports partial updates)",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "contents"
-                ],
-                "summary": "Update content",
-                "parameters": [
-                    {
-                        "type": "integer",
-                        "description": "Content ID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "description": "Content (partial fields allowed)",
-                        "name": "content",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/http.UpdateContentRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/http.ContentResponse"
                         }
                     },
                     "400": {
@@ -634,11 +636,13 @@ const docTemplate = `{
             "type": "string",
             "enum": [
                 "text",
-                "image"
+                "image",
+                "video"
             ],
             "x-enum-varnames": [
                 "Text",
-                "Image"
+                "Image",
+                "Video"
             ]
         },
         "http.AdminContentResponseWrapper": {
@@ -749,7 +753,8 @@ const docTemplate = `{
                     "type": "string",
                     "enum": [
                         "text",
-                        "image"
+                        "image",
+                        "video"
                     ]
                 }
             }
@@ -847,10 +852,19 @@ const docTemplate = `{
                     "type": "string",
                     "enum": [
                         "text",
-                        "image"
+                        "image",
+                        "video"
                     ]
                 }
             }
+        }
+    },
+    "securityDefinitions": {
+        "CSRFToken": {
+            "description": "Admin routes need the access_token cookie from /account/login. Writes also need this header to match the csrf_token cookie.",
+            "type": "apiKey",
+            "name": "X-CSRF-Token",
+            "in": "header"
         }
     }
 }`

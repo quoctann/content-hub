@@ -3,16 +3,18 @@ package bootstrap
 import (
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"golang.org/x/time/rate"
 
 	httpDelivery "github.com/quoctann/content-hub/internal/delivery/http"
 	"github.com/quoctann/content-hub/internal/repository/postgres"
 	"github.com/quoctann/content-hub/internal/usecase"
 	"github.com/quoctann/content-hub/pkg/middleware"
-	"github.com/quoctann/content-hub/pkg/server"
+	"github.com/quoctann/content-hub/pkg/token"
 )
 
-func SetupRouter(router server.Router, deps *Dependencies) {
+// SetupRouter wires handlers, usecases and repositories to their routes.
+func SetupRouter(router gin.IRouter, deps *Dependencies) {
 	httpDelivery.RegisterHealthChecks(router)
 	httpDelivery.RegisterK8SHealthChecks(router, deps.DBPool)
 
@@ -21,13 +23,14 @@ func SetupRouter(router server.Router, deps *Dependencies) {
 	contentUsecase := usecase.NewContentUsecase(contentRepo, 5*time.Second)
 
 	// Setup Account module
+	tokens := token.NewManager(deps.Config.Security.JWTSecret)
 	accountRepo := postgres.NewAccountRepo(deps.DBPool)
-	accountUsecase := usecase.NewAccountUsecase(accountRepo, deps.Config.Security.JWTSecret, deps.Config.Security.JWTExpiry)
+	accountUsecase := usecase.NewAccountUsecase(accountRepo, tokens, deps.Config.Security.JWTExpiry)
 
 	// Public account routes. Only login is rate limited: 5 attempts per minute per IP
 	loginGroup := router.Group("/")
 	loginGroup.Use(middleware.RateLimiter(rate.Every(time.Minute/5), 5))
-	httpDelivery.NewAccountHandler(router.Group("/"), loginGroup, accountUsecase, deps.Config, deps.Logger)
+	httpDelivery.NewAccountHandler(router.Group("/"), loginGroup, accountUsecase, deps.Config.Server.AppEnv != "local", deps.Logger)
 
 	// Public, read-only content routes (search only; writes live under /admin)
 	contentGroup := router.Group("/")
@@ -35,11 +38,7 @@ func SetupRouter(router server.Router, deps *Dependencies) {
 
 	// Protected routes (JWT auth + CSRF)
 	adminGroup := router.Group("/admin")
-	adminGroup.Use(middleware.JWTAuth(middleware.JWTAuthConfig{
-		Secret: deps.Config.Security.JWTSecret,
-		Expiry: deps.Config.Security.JWTExpiry,
-		Issuer: "content-hub",
-	}))
+	adminGroup.Use(middleware.RequireAdmin(tokens))
 	adminGroup.Use(middleware.CSRFProtection())
 	httpDelivery.NewAdminContentHandler(adminGroup.Group("/contents"), contentUsecase, deps.Logger)
 

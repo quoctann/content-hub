@@ -1,24 +1,23 @@
 package http
 
 import (
-	"errors"
+	"cmp"
+	"log/slog"
 	"net/http"
-	"strconv"
-	"strings"
+
+	"github.com/gin-gonic/gin"
 
 	"github.com/quoctann/content-hub/internal/domain"
-	"github.com/quoctann/content-hub/pkg/logger"
-	"github.com/quoctann/content-hub/pkg/server"
 )
 
 type ContentHandler struct {
 	CUsecase domain.ContentUsecase
-	Logger   logger.ILogger
+	Logger   *slog.Logger
 }
 
 // NewContentHandler registers the public, read-only content routes.
 // Writes are only exposed through NewAdminContentHandler (JWT + CSRF).
-func NewContentHandler(r server.Router, us domain.ContentUsecase, l logger.ILogger) {
+func NewContentHandler(r gin.IRouter, us domain.ContentUsecase, l *slog.Logger) {
 	handler := &ContentHandler{
 		CUsecase: us,
 		Logger:   l,
@@ -26,7 +25,7 @@ func NewContentHandler(r server.Router, us domain.ContentUsecase, l logger.ILogg
 	r.GET("/contents", handler.Search)
 }
 
-func NewAdminContentHandler(r server.Router, us domain.ContentUsecase, l logger.ILogger) {
+func NewAdminContentHandler(r gin.IRouter, us domain.ContentUsecase, l *slog.Logger) {
 	handler := &ContentHandler{
 		CUsecase: us,
 		Logger:   l,
@@ -39,66 +38,6 @@ func NewAdminContentHandler(r server.Router, us domain.ContentUsecase, l logger.
 	r.DELETE("/:id", handler.Delete)
 	r.DELETE("/bulk-delete", handler.BulkDelete)
 	r.PATCH("/:id/hide", handler.ToggleHide)
-}
-
-// validContentTypes defines the allowed content type values for the type filter.
-var validContentTypes = map[domain.ContentType]bool{
-	domain.Text:  true,
-	domain.Image: true,
-	domain.Video: true,
-}
-
-const maxInt64 = int64(1<<63 - 1)
-
-func invalidRequest(c server.Context, err error) {
-	c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid request"})
-}
-
-// contentError maps usecase errors to responses: 400 for a broken content rule,
-// 404 only for a missing row, 500 (logged) for everything else, so a DB outage is not reported as "not found".
-func (h *ContentHandler) contentError(c server.Context, err error, msg string) {
-	var invalid *domain.ValidationError
-	if errors.As(err, &invalid) {
-		c.JSON(http.StatusBadRequest, map[string]string{"error": invalid.Message})
-		return
-	}
-	if errors.Is(err, domain.ErrNotFound) {
-		c.JSON(http.StatusNotFound, map[string]string{"error": "content not found"})
-		return
-	}
-	h.Logger.Error(c.Request().Context(), msg, logger.Error(err))
-	c.JSON(http.StatusInternalServerError, map[string]string{"error": "internal server error"})
-}
-
-func parseKeywords(kw string) []string {
-	if kw == "" {
-		return nil
-	}
-
-	parts := strings.Split(kw, ",")
-	out := parts[:0] // same underlying array, but zero length, filtering-in-place
-	for _, p := range parts {
-		if trimmed := strings.TrimSpace(p); trimmed != "" {
-			out = append(out, trimmed)
-		}
-	}
-	return out
-}
-
-func parseContentType(typeStr string) (domain.ContentType, string) {
-	ct := domain.ContentType(typeStr)
-	if !validContentTypes[ct] {
-		return "", "invalid type: must be 'text', 'image', or 'video'"
-	}
-	return ct, ""
-}
-
-// clampPageSize ensures pageSize is between 1 and max (inclusive).
-func paginationOffset(page, pageSize int64) (int64, bool) {
-	if page < 1 || pageSize < 1 || page > maxInt64/pageSize+1 {
-		return 0, false
-	}
-	return (page - 1) * pageSize, true
 }
 
 // Search godoc
@@ -115,46 +54,23 @@ func paginationOffset(page, pageSize int64) (int64, bool) {
 // @Success      200        {object}  ContentSearchResponseWrapper
 // @Failure      400        {object}  map[string]string
 // @Failure      500        {object}  map[string]string
-// @Security     ApiKeyAuth
 // @Router       /contents [get]
-func (h *ContentHandler) Search(c server.Context) {
+func (h *ContentHandler) Search(c *gin.Context) {
 	var req SearchContentRequest
-	if err := c.BindQuery(&req); err != nil {
-		invalidRequest(c, err)
+	if err := c.ShouldBindQuery(&req); err != nil {
+		respondInvalidRequest(c)
 		return
 	}
-	num := req.Num
-	if num == 0 {
-		num = 10
-	}
+	req.Num = cmp.Or(req.Num, 10)
 
-	filter := domain.SearchFilter{}
-
-	if keywords := parseKeywords(req.Keywords); keywords != nil {
-		filter.Keywords = keywords
-		filter.MatchType = req.MatchType
-		if filter.MatchType == "" {
-			filter.MatchType = "or"
-		}
-	}
-
-	if typeStr := req.Type; typeStr != "" {
-		ct, errMsg := parseContentType(typeStr)
-		if errMsg != "" {
-			c.JSON(http.StatusBadRequest, map[string]string{"error": errMsg})
-			return
-		}
-		filter.ContentType = ct
-	}
-
-	result, err := h.CUsecase.Search(c.Request().Context(), filter, req.Cursor, num)
+	offset := req.offset()
+	page, err := h.CUsecase.Search(c.Request.Context(), req.toFilter(), offset, req.Num)
 	if err != nil {
-		h.Logger.Error(c.Request().Context(), "failed to search contents", logger.Error(err))
-		c.JSON(http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+		respondFailure(c, h.Logger, err, "failed to search contents")
 		return
 	}
 
-	c.JSON(http.StatusOK, ToContentSearchResponse(result))
+	c.JSON(http.StatusOK, ToContentSearchResponse(page, req.Cursor, offset, req.Num))
 }
 
 // Store godoc
@@ -167,18 +83,18 @@ func (h *ContentHandler) Search(c server.Context) {
 // @Success      201      {object}  ContentResponse
 // @Failure      400      {object}  map[string]string
 // @Failure      500      {object}  map[string]string
-// @Security     ApiKeyAuth
+// @Security     CSRFToken
 // @Router       /admin/contents [post]
-func (h *ContentHandler) Store(c server.Context) {
+func (h *ContentHandler) Store(c *gin.Context) {
 	var req CreateContentRequest
-	if err := c.Bind(&req); err != nil {
-		invalidRequest(c, err)
+	if err := c.ShouldBind(&req); err != nil {
+		respondInvalidRequest(c)
 		return
 	}
 	content := req.ToDomain()
 
-	if err := h.CUsecase.Create(c.Request().Context(), content); err != nil {
-		h.contentError(c, err, "failed to store content")
+	if err := h.CUsecase.Create(c.Request.Context(), content); err != nil {
+		respondFailure(c, h.Logger, err, "failed to store content")
 		return
 	}
 
@@ -197,25 +113,24 @@ func (h *ContentHandler) Store(c server.Context) {
 // @Failure      400      {object}  map[string]string
 // @Failure      404      {object}  map[string]string
 // @Failure      500      {object}  map[string]string
-// @Security     ApiKeyAuth
+// @Security     CSRFToken
 // @Router       /admin/contents/{id} [put]
-func (h *ContentHandler) Update(c server.Context) {
+func (h *ContentHandler) Update(c *gin.Context) {
 	var path contentIDRequest
-	if err := c.BindURI(&path); err != nil {
-		invalidRequest(c, err)
+	if err := c.ShouldBindUri(&path); err != nil {
+		respondInvalidRequest(c)
 		return
 	}
-	id := path.ID
 
 	var req UpdateContentRequest
-	if err := c.Bind(&req); err != nil {
-		invalidRequest(c, err)
+	if err := c.ShouldBind(&req); err != nil {
+		respondInvalidRequest(c)
 		return
 	}
 
-	updated, err := h.CUsecase.Update(c.Request().Context(), id, req.ToPatch())
+	updated, err := h.CUsecase.Update(c.Request.Context(), path.ID, req.ToPatch())
 	if err != nil {
-		h.contentError(c, err, "failed to update content")
+		respondFailure(c, h.Logger, err, "failed to update content")
 		return
 	}
 
@@ -235,61 +150,30 @@ func (h *ContentHandler) Update(c server.Context) {
 // @Param       visible   query  string  false  "Visibility filter: true (visible only), false (hidden only), or empty (all)"
 // @Success    200      {object}  AdminContentResponseWrapper
 // @Failure    500      {object}  map[string]string
-// @Security   ApiKeyAuth
+// @Security   CSRFToken
 // @Router    /admin/contents [get]
-func (h *ContentHandler) AdminList(ctx server.Context) {
+func (h *ContentHandler) AdminList(c *gin.Context) {
 	var req AdminListContentRequest
-	if err := ctx.BindQuery(&req); err != nil {
-		invalidRequest(ctx, err)
+	if err := c.ShouldBindQuery(&req); err != nil {
+		respondInvalidRequest(c)
 		return
 	}
-	page := req.Page
-	if page == 0 {
-		page = 1
-	}
+	req.Page = cmp.Or(req.Page, 1)
+	req.PageSize = cmp.Or(req.PageSize, 20)
 
-	pageSize := req.PageSize
-	if pageSize == 0 {
-		pageSize = 20 // default
-	}
-
-	filter := domain.SearchFilter{IncludeHidden: true}
-	if keywords := parseKeywords(req.Keywords); keywords != nil {
-		filter.Keywords = keywords
-		filter.MatchType = req.MatchType
-		if filter.MatchType == "" {
-			filter.MatchType = "or"
-		}
-	}
-
-	if typeStr := req.Type; typeStr != "" {
-		ct, errMsg := parseContentType(typeStr)
-		if errMsg != "" {
-			ctx.JSON(http.StatusBadRequest, map[string]string{"error": errMsg})
-			return
-		}
-		filter.ContentType = ct
-	}
-
-	if vis := req.Visible; vis != "" {
-		filter.VisibilityFilter = vis
-	}
-
-	offset, ok := paginationOffset(page, pageSize)
+	offset, ok := req.offset()
 	if !ok {
-		invalidRequest(ctx, nil)
+		respondInvalidRequest(c)
 		return
 	}
-	cursor := strconv.FormatInt(offset, 10)
 
-	result, err := h.CUsecase.Search(ctx.Request().Context(), filter, cursor, pageSize)
+	page, err := h.CUsecase.Search(c.Request.Context(), req.toFilter(), offset, req.PageSize)
 	if err != nil {
-		h.Logger.Error(ctx.Request().Context(), "failed to list contents", logger.Error(err))
-		ctx.JSON(http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+		respondFailure(c, h.Logger, err, "failed to list contents")
 		return
 	}
 
-	ctx.JSON(http.StatusOK, ToAdminContentResponse(result, page, pageSize))
+	c.JSON(http.StatusOK, ToAdminContentResponse(page, req.Page, req.PageSize))
 }
 
 // GetByID godoc
@@ -303,19 +187,18 @@ func (h *ContentHandler) AdminList(ctx server.Context) {
 // @Failure      400     {object}  map[string]string
 // @Failure      404     {object}  map[string]string
 // @Failure      500     {object}  map[string]string
-// @Security     ApiKeyAuth
+// @Security     CSRFToken
 // @Router       /admin/contents/{id} [get]
-func (h *ContentHandler) GetByID(c server.Context) {
+func (h *ContentHandler) GetByID(c *gin.Context) {
 	var path contentIDRequest
-	if err := c.BindURI(&path); err != nil {
-		invalidRequest(c, err)
+	if err := c.ShouldBindUri(&path); err != nil {
+		respondInvalidRequest(c)
 		return
 	}
-	id := path.ID
 
-	content, err := h.CUsecase.GetByID(c.Request().Context(), id)
+	content, err := h.CUsecase.GetByID(c.Request.Context(), path.ID)
 	if err != nil {
-		h.contentError(c, err, "failed to get content")
+		respondFailure(c, h.Logger, err, "failed to get content")
 		return
 	}
 
@@ -324,7 +207,7 @@ func (h *ContentHandler) GetByID(c server.Context) {
 
 // Delete godoc
 // @Summary      Delete content
-// @Description  Permanently delete a content entry
+// @Description  Soft-delete a content entry
 // @Tags         admin-contents
 // @Accept       json
 // @Produce      json
@@ -333,18 +216,17 @@ func (h *ContentHandler) GetByID(c server.Context) {
 // @Failure      400     {object}  map[string]string
 // @Failure      404     {object}  map[string]string
 // @Failure      500     {object}  map[string]string
-// @Security     ApiKeyAuth
+// @Security     CSRFToken
 // @Router       /admin/contents/{id} [delete]
-func (h *ContentHandler) Delete(c server.Context) {
+func (h *ContentHandler) Delete(c *gin.Context) {
 	var path contentIDRequest
-	if err := c.BindURI(&path); err != nil {
-		invalidRequest(c, err)
+	if err := c.ShouldBindUri(&path); err != nil {
+		respondInvalidRequest(c)
 		return
 	}
-	id := path.ID
 
-	if err := h.CUsecase.Delete(c.Request().Context(), id); err != nil {
-		h.contentError(c, err, "failed to delete content")
+	if err := h.CUsecase.Delete(c.Request.Context(), path.ID); err != nil {
+		respondFailure(c, h.Logger, err, "failed to delete content")
 		return
 	}
 
@@ -363,46 +245,44 @@ func (h *ContentHandler) Delete(c server.Context) {
 // @Failure      400      {object}  map[string]string
 // @Failure      404      {object}  map[string]string
 // @Failure      500     {object}  map[string]string
-// @Security     ApiKeyAuth
+// @Security     CSRFToken
 // @Router       /admin/contents/{id}/hide [patch]
-func (h *ContentHandler) ToggleHide(c server.Context) {
+func (h *ContentHandler) ToggleHide(c *gin.Context) {
 	var path contentIDRequest
-	if err := c.BindURI(&path); err != nil {
-		invalidRequest(c, err)
+	if err := c.ShouldBindUri(&path); err != nil {
+		respondInvalidRequest(c)
 		return
 	}
-	id := path.ID
 
 	var req ToggleHideRequest
-	if err := c.Bind(&req); err != nil {
-		invalidRequest(c, err)
+	if err := c.ShouldBind(&req); err != nil {
+		respondInvalidRequest(c)
 		return
 	}
 
-	if err := h.CUsecase.SetHidden(c.Request().Context(), id, *req.Hidden); err != nil {
-		h.contentError(c, err, "failed to toggle hide")
+	if err := h.CUsecase.SetHidden(c.Request.Context(), path.ID, *req.Hidden); err != nil {
+		respondFailure(c, h.Logger, err, "failed to toggle hide")
 		return
 	}
 
-	content, err := h.CUsecase.GetByID(c.Request().Context(), id)
+	content, err := h.CUsecase.GetByID(c.Request.Context(), path.ID)
 	if err != nil {
-		h.contentError(c, err, "failed to get content after toggle")
+		respondFailure(c, h.Logger, err, "failed to get content after toggle")
 		return
 	}
 
 	c.JSON(http.StatusOK, ToContentResponse(content))
 }
 
-func (h *ContentHandler) BulkDelete(c server.Context) {
+func (h *ContentHandler) BulkDelete(c *gin.Context) {
 	var req BulkDeleteRequest
-	if err := c.Bind(&req); err != nil {
-		invalidRequest(c, err)
+	if err := c.ShouldBind(&req); err != nil {
+		respondInvalidRequest(c)
 		return
 	}
 
-	if err := h.CUsecase.DeleteMany(c.Request().Context(), req.IDs); err != nil {
-		h.Logger.Error(c.Request().Context(), "failed to bulk delete contents", logger.Error(err))
-		c.JSON(http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+	if err := h.CUsecase.DeleteMany(c.Request.Context(), req.IDs); err != nil {
+		respondFailure(c, h.Logger, err, "failed to bulk delete contents")
 		return
 	}
 

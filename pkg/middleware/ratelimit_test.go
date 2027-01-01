@@ -9,7 +9,6 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/quoctann/content-hub/pkg/logger"
-	"github.com/quoctann/content-hub/pkg/server"
 )
 
 func newRateLimitedEngine(t *testing.T) *gin.Engine {
@@ -17,9 +16,8 @@ func newRateLimitedEngine(t *testing.T) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
 	engine.Use(ClientInfoMiddleware())
-	router := server.NewGinRouter(engine)
-	router.Use(RateLimiter(rate.Every(1<<62), 1)) // one request per key, effectively no refill
-	router.GET("/", func(c server.Context) { c.Status(http.StatusOK) })
+	engine.Use(RateLimiter(rate.Every(1<<62), 1)) // one request per key, effectively no refill
+	engine.GET("/", func(c *gin.Context) { c.Status(http.StatusOK) })
 	return engine
 }
 
